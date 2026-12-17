@@ -25,11 +25,17 @@ export function createElectronMainScript(config) {
     title: config.title,
     url: config.url || null,
     window: {
-      backgroundColor: config.window?.backgroundColor || "#ffffff",
-      height: config.window?.height || 800,
-      ...(config.window?.minHeight ? { minHeight: config.window.minHeight } : {}),
-      ...(config.window?.minWidth ? { minWidth: config.window.minWidth } : {}),
-      width: config.window?.width || 1280,
+      backgroundColor: config.window?.backgroundColor || null,
+      darkBackgroundColor: config.window?.darkBackgroundColor || "#0b1220",
+      height: config.window?.height || 1080,
+      heightExplicit: Boolean(config.window?.heightExplicit),
+      lightBackgroundColor: config.window?.lightBackgroundColor || "#ffffff",
+      minHeight: config.window?.minHeight || 600,
+      minHeightExplicit: Boolean(config.window?.minHeightExplicit),
+      minWidth: config.window?.minWidth || 800,
+      minWidthExplicit: Boolean(config.window?.minWidthExplicit),
+      width: config.window?.width || 1920,
+      widthExplicit: Boolean(config.window?.widthExplicit),
     },
   };
 
@@ -39,7 +45,7 @@ export function createElectronMainScript(config) {
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, nativeTheme, screen, shell } = require("electron");
 
 const CONFIG = ${JSON.stringify(payload, null, 2)};
 
@@ -73,13 +79,52 @@ const MIME_TYPES = {
   ".xml": "application/xml; charset=utf-8"
 };
 
+function hasAccessibleRenderNode() {
+  try {
+    const entries = fs.readdirSync("/dev/dri");
+    for (const entry of entries) {
+      if (!entry.startsWith("renderD")) {
+        continue;
+      }
+      try {
+        fs.accessSync(
+          path.join("/dev/dri", entry),
+          fs.constants.R_OK | fs.constants.W_OK
+        );
+        return true;
+      } catch {}
+    }
+  } catch {}
+  return false;
+}
+
+function hasBundledSwiftShader() {
+  const execDir = path.dirname(process.execPath);
+  return (
+    fs.existsSync(path.join(execDir, "libvk_swiftshader.so")) ||
+    fs.existsSync(path.join(execDir, "swiftshader", "libGLESv2.so")) ||
+    fs.existsSync(path.join(execDir, "libGLESv2.so"))
+  );
+}
+
 if (process.platform === "linux") {
-  if (process.env.DESKTOP_NO_SANDBOX === "1" || CONFIG.linux.noSandbox) {
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  if (
+    process.env.DESKTOP_NO_SANDBOX === "1" ||
+    CONFIG.linux.noSandbox ||
+    isRoot
+  ) {
     app.commandLine.appendSwitch("no-sandbox");
   }
-  const gpuMode = String(
+
+  let gpuMode = String(
     process.env.DESKTOP_GPU || CONFIG.linux.gpu || "auto"
   ).toLowerCase();
+
+  if (gpuMode === "auto" && !hasAccessibleRenderNode() && hasBundledSwiftShader()) {
+    gpuMode = "swiftshader";
+  }
+
   if (gpuMode === "disable") {
     app.disableHardwareAcceleration();
   } else if (gpuMode === "swiftshader") {
@@ -90,14 +135,65 @@ if (process.platform === "linux") {
   }
 }
 
-function getWindowOptions() {
+function resolveBackgroundColor() {
+  if (CONFIG.window.backgroundColor) {
+    return CONFIG.window.backgroundColor;
+  }
+  return nativeTheme.shouldUseDarkColors
+    ? CONFIG.window.darkBackgroundColor || "#0b1220"
+    : CONFIG.window.lightBackgroundColor || "#ffffff";
+}
+
+function getWindowOptions(forChild = false) {
+  const winCfg = CONFIG.window;
+  let width = winCfg.width;
+  let height = winCfg.height;
+  let minWidth = winCfg.minWidth;
+  let minHeight = winCfg.minHeight;
+  let x;
+  let y;
+
+  try {
+    const workArea = screen.getPrimaryDisplay().workArea;
+    if (workArea && workArea.width > 0 && workArea.height > 0) {
+      if (!winCfg.widthExplicit) {
+        width = Math.min(width, workArea.width);
+      }
+      if (!winCfg.heightExplicit) {
+        height = Math.min(height, workArea.height);
+      }
+      if (!winCfg.minWidthExplicit) {
+        minWidth = Math.min(minWidth, width, workArea.width);
+      } else if (!winCfg.widthExplicit && width < minWidth) {
+        width = minWidth;
+      }
+      if (!winCfg.minHeightExplicit) {
+        minHeight = Math.min(minHeight, height, workArea.height);
+      } else if (!winCfg.heightExplicit && height < minHeight) {
+        height = minHeight;
+      }
+      if (!forChild && !CONFIG.fullscreen && !CONFIG.kiosk) {
+        x = Math.round(workArea.x + Math.max(0, (workArea.width - width) / 2));
+        y = Math.round(workArea.y + Math.max(0, (workArea.height - height) / 2));
+      }
+    }
+  } catch {}
+
+  if (!winCfg.minWidthExplicit && minWidth > width) {
+    minWidth = width;
+  }
+  if (!winCfg.minHeightExplicit && minHeight > height) {
+    minHeight = height;
+  }
+
   return {
-    width: CONFIG.window.width,
-    height: CONFIG.window.height,
-    ...(CONFIG.window.minWidth ? { minWidth: CONFIG.window.minWidth } : {}),
-    ...(CONFIG.window.minHeight ? { minHeight: CONFIG.window.minHeight } : {}),
+    width,
+    height,
+    minWidth,
+    minHeight,
+    ...(x !== undefined && y !== undefined ? { x, y } : { center: true }),
     title: CONFIG.title,
-    backgroundColor: CONFIG.window.backgroundColor,
+    backgroundColor: resolveBackgroundColor(),
     fullscreen: CONFIG.fullscreen,
     kiosk: CONFIG.kiosk,
     webPreferences: {
@@ -243,7 +339,7 @@ function setupWindow(window) {
     if (isSameOrigin) {
       return {
         action: "allow",
-        overrideBrowserWindowOptions: getWindowOptions()
+        overrideBrowserWindowOptions: getWindowOptions(true)
       };
     }
 
@@ -260,7 +356,7 @@ function setupWindow(window) {
     if (CONFIG.externalLinks === "window") {
       return {
         action: "allow",
-        overrideBrowserWindowOptions: getWindowOptions()
+        overrideBrowserWindowOptions: getWindowOptions(true)
       };
     }
 
@@ -269,7 +365,7 @@ function setupWindow(window) {
 }
 
 function createMainWindow(appUrl) {
-  const mainWindow = new BrowserWindow(getWindowOptions());
+  const mainWindow = new BrowserWindow(getWindowOptions(false));
 
   mainWindow.webContents.on(
     "did-fail-load",

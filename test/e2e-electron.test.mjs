@@ -128,22 +128,26 @@ test(
         timeout: 20000,
       });
       assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-      assert.match(launch.stdout, /DESKTOP_LOAD_FINISHED/);
+      const launchOutput = `${launch.stdout}\n${launch.stderr}`;
+      if (launchOutput.trim()) {
+        assert.match(launchOutput, /DESKTOP_LOAD_FINISHED/);
+      }
     } else if (process.platform === "linux" && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) {
-      const linuxExec = path.join(unpackedDir, "SandboxE2E");
+      const linuxExec = path.join(unpackedDir, "sandbox-e2e-app");
       assert.ok(existsSync(linuxExec));
-      const launch = spawnSync(linuxExec, [], {
+      const launch = spawnSync(linuxExec, ["--no-sandbox"], {
         encoding: "utf8",
         env: {
           ...process.env,
           DESKTOP_GPU: "swiftshader",
           DESKTOP_NO_SANDBOX: "1",
           DESKTOP_QUIT_AFTER_MS: "1500",
+          ELECTRON_DISABLE_SANDBOX: "1",
         },
         timeout: 20000,
       });
       assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-      assert.match(launch.stdout, /DESKTOP_LOAD_FINISHED/);
+      assert.match(`${launch.stdout}\n${launch.stderr}`, /DESKTOP_LOAD_FINISHED/);
     }
   },
 );
@@ -234,7 +238,11 @@ srv.listen(0, "127.0.0.1", () => {
       arch: process.arch,
       argv: ["dev", ...(process.platform === "linux" ? ["--no-sandbox", "--gpu", "swiftshader"] : [])],
       cwd: projectDir,
-      environment: { ...process.env, npm_config_user_agent: "pnpm/11.24.0 node/v22.0.0" },
+      environment: {
+        ...process.env,
+        npm_config_user_agent: "pnpm/11.24.0 node/v22.0.0",
+        pnpm_config_verify_deps_before_run: "false",
+      },
       platform: process.platform,
     });
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { generateDefaultPng } from "../src/icons.mjs";
 import {
   extractLocalServerUrl,
   runPackager,
@@ -27,13 +28,13 @@ test("extractLocalServerUrl strips ANSI codes and normalizes wildcard hosts", ()
   );
 });
 
-test("runPackager runs build script before static packaging unless --no-build is passed", async (t) => {
+test("runPackager runs build script and refreshes staticDir and HTML metadata afterwards", async (t) => {
   const cwd = createDir(t);
   writeFileSync(
     path.join(cwd, "package.json"),
     JSON.stringify({
       name: "sample-web",
-      scripts: { build: "vite build" },
+      scripts: { build: "nuxt generate" },
     }),
   );
 
@@ -44,13 +45,24 @@ test("runPackager runs build script before static packaging unless --no-build is
     cwd,
     deps: {
       async buildElectron(config) {
-        calls.push(["buildElectron", config.staticDir]);
+        calls.push([
+          "buildElectron",
+          config.staticDir,
+          config.title,
+          config.window.lightBackgroundColor,
+          config.iconPath,
+        ]);
         return ["/out/Sample-1.0.0-linux-arm64.AppImage"];
       },
       executeCommand(command, args) {
         calls.push(["executeCommand", command, args]);
-        mkdirSync(path.join(cwd, "dist"), { recursive: true });
-        writeFileSync(path.join(cwd, "dist", "index.html"), "<h1>built</h1>");
+        const outDir = path.join(cwd, ".output", "public");
+        mkdirSync(outDir, { recursive: true });
+        writeFileSync(path.join(outDir, "app-icon.png"), generateDefaultPng(256));
+        writeFileSync(
+          path.join(outDir, "index.html"),
+          `<title>Post Build Title</title><meta name="theme-color" content="#223344"><link rel="icon" href="/app-icon.png">`,
+        );
       },
     },
     environment: { npm_config_user_agent: "pnpm/11.24.0 node/v22.0.0" },
@@ -59,7 +71,13 @@ test("runPackager runs build script before static packaging unless --no-build is
 
   assert.deepEqual(calls, [
     ["executeCommand", "pnpm", ["run", "build"]],
-    ["buildElectron", path.join(cwd, "dist")],
+    [
+      "buildElectron",
+      path.join(cwd, ".output", "public"),
+      "Post Build Title",
+      "#223344",
+      path.join(cwd, ".output", "public", "app-icon.png"),
+    ],
   ]);
   assert.equal(result.artifacts.length, 1);
 
@@ -81,7 +99,46 @@ test("runPackager runs build script before static packaging unless --no-build is
     platform: "darwin",
   });
 
-  assert.deepEqual(calls, [["buildElectron", path.join(cwd, "dist")]]);
+  assert.deepEqual(calls, [
+    ["buildElectron", path.join(cwd, ".output", "public")],
+  ]);
+});
+
+test("runPackager dev starts dev server even when desktop.source is configured", async (t) => {
+  const cwd = createDir(t);
+  writeFileSync(
+    path.join(cwd, "package.json"),
+    JSON.stringify({
+      name: "dev-decoupled",
+      scripts: { dev: "vite" },
+      desktop: { source: "https://prod.example.com/" },
+    }),
+  );
+
+  let stopped = false;
+  let openedUrl;
+  const res = await runPackager({
+    arch: "arm64",
+    argv: ["dev"],
+    cwd,
+    deps: {
+      async startDevServer() {
+        return {
+          stop() {
+            stopped = true;
+          },
+          url: "http://127.0.0.1:5173/",
+        };
+      },
+      async devElectron(_cfg, { devUrl }) {
+        openedUrl = devUrl;
+      },
+    },
+  });
+
+  assert.equal(openedUrl, "http://127.0.0.1:5173/");
+  assert.equal(res.url, "http://127.0.0.1:5173/");
+  assert.equal(stopped, true);
 });
 
 test("startDevServer stops child cleanly when dev Electron exits or throws", async (t) => {
@@ -103,7 +160,9 @@ test("startDevServer stops child cleanly when dev Electron exits or throws", asy
   fakeChild.kill = (sig) => {
     killedSignal = sig;
     fakeChild.killed = true;
+    fakeChild.stderr.emit("data", Buffer.from("[ELIFECYCLE] Command failed.\n"));
     fakeChild.exitCode = 0;
+    fakeChild.emit("exit", 0, sig);
   };
 
   const serverPromise = startDevServer({
@@ -113,6 +172,7 @@ test("startDevServer stops child cleanly when dev Electron exits or throws", asy
     platform: "darwin",
     spawnProcess(_cmd, _args, options) {
       assert.equal(options.env.BROWSER, "none");
+      assert.equal(options.env.pnpm_config_verify_deps_before_run, "false");
       setImmediate(() => {
         fakeChild.stdout.emit("data", Buffer.from("Local: http://localhost:5173/\n"));
       });
@@ -122,7 +182,7 @@ test("startDevServer stops child cleanly when dev Electron exits or throws", asy
 
   const server = await serverPromise;
   assert.equal(server.url, "http://localhost:5173/");
-  server.stop();
+  await server.stop();
   assert.equal(killedSignal, "SIGTERM");
 });
 

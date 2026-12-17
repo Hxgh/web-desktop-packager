@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -27,18 +28,47 @@ function createWorkDir(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function registerCleanup(cleanup) {
-  const onSignal = () => {
-    cleanup();
-    process.exit(130);
-  };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+function registerSignalCleanup(onSignal) {
+  const handler = () => onSignal();
+  process.once("SIGINT", handler);
+  process.once("SIGTERM", handler);
   return () => {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
-    cleanup();
+    process.off("SIGINT", handler);
+    process.off("SIGTERM", handler);
   };
+}
+
+function shouldDisableLinuxSandbox({
+  config,
+  electronBin,
+  environment = process.env,
+  spawnSyncFn = spawnSync,
+}) {
+  if (
+    config.linux?.noSandbox ||
+    environment.DESKTOP_NO_SANDBOX === "1" ||
+    environment.ELECTRON_DISABLE_SANDBOX === "1" ||
+    (typeof process.getuid === "function" && process.getuid() === 0)
+  ) {
+    return true;
+  }
+
+  const sandboxHelper = path.join(path.dirname(electronBin), "chrome-sandbox");
+  if (!existsSync(sandboxHelper)) {
+    return false;
+  }
+
+  try {
+    const stat = statSync(sandboxHelper);
+    const hasSuidRoot = stat.uid === 0 && (stat.mode & 0o4000) !== 0;
+    if (hasSuidRoot) {
+      return false;
+    }
+    const probe = spawnSyncFn("unshare", ["-Ur", "true"], { stdio: "ignore" });
+    return probe.status !== 0;
+  } catch {
+    return true;
+  }
 }
 
 function writeElectronStagingProject({ config, mode, url, workDir }) {
@@ -48,8 +78,29 @@ function writeElectronStagingProject({ config, mode, url, workDir }) {
         `Static directory is missing index.html: ${config.staticDir}`,
       );
     }
+    const resolvedStatic = path.resolve(config.staticDir);
+    const resolvedCwd = path.resolve(config.cwd);
+    const resolvedOut = path.resolve(config.outDir);
+    const isCwdStatic = resolvedStatic === resolvedCwd;
     cpSync(config.staticDir, path.join(workDir, "web-dist"), {
       dereference: true,
+      filter(src) {
+        const resolvedSrc = path.resolve(src);
+        if (
+          resolvedSrc === resolvedOut ||
+          resolvedSrc.startsWith(`${resolvedOut}${path.sep}`)
+        ) {
+          return false;
+        }
+        if (isCwdStatic) {
+          const rel = path.relative(resolvedStatic, resolvedSrc);
+          const first = rel.split(path.sep)[0];
+          if (first === ".git" || first === "node_modules") {
+            return false;
+          }
+        }
+        return true;
+      },
       recursive: true,
     });
   }
@@ -148,8 +199,9 @@ function platformAndArchForElectron(eb, target) {
 
 export async function buildElectron(config, deps = {}) {
   const workDir = createWorkDir("wdp-electron-");
-  const releaseCleanup = registerCleanup(() => {
+  const detachSignals = registerSignalCleanup(() => {
     rmSync(workDir, { force: true, recursive: true });
+    process.exit(130);
   });
 
   try {
@@ -161,9 +213,19 @@ export async function buildElectron(config, deps = {}) {
     });
 
     const icons = preparePlatformIcons({
+      iconExplicit: config.iconExplicit,
       iconPath: config.iconPath,
       workDir,
     });
+
+    if (
+      icons.svgRasterizeFailed &&
+      config.targets.some((t) => t.os === "windows" || t.os === "macos")
+    ) {
+      throw new Error(
+        `Cannot rasterize SVG icon "${config.iconPath}" on this host for Windows/macOS. Install rsvg-convert / ImageMagick / Inkscape, or provide a .png icon.`,
+      );
+    }
 
     const eb = deps.electronBuilder || resolveElectronBuilder().electronBuilder;
     mkdirSync(config.outDir, { recursive: true });
@@ -206,6 +268,7 @@ export async function buildElectron(config, deps = {}) {
         ],
         linux: {
           category: config.linux.category,
+          ...(config.linux.noSandbox ? { executableArgs: ["--no-sandbox"] } : {}),
           syncDesktopName: true,
           ...(icons.linux ? { icon: icons.linux } : {}),
         },
@@ -254,14 +317,31 @@ export async function buildElectron(config, deps = {}) {
 
     return artifacts;
   } finally {
-    releaseCleanup();
+    detachSignals();
+    rmSync(workDir, { force: true, recursive: true });
   }
 }
 
-export async function devElectron(config, { devUrl, ensureBinary = ensureHostElectronBinary, spawnProcess = spawn } = {}) {
+export async function devElectron(
+  config,
+  {
+    devUrl,
+    ensureBinary = ensureHostElectronBinary,
+    environment = process.env,
+    platform = process.platform,
+    spawnProcess = spawn,
+    spawnSyncFn = spawnSync,
+  } = {},
+) {
   const workDir = createWorkDir("wdp-electron-dev-");
-  const releaseCleanup = registerCleanup(() => {
-    rmSync(workDir, { force: true, recursive: true });
+  let activeChild = null;
+  const detachSignals = registerSignalCleanup(() => {
+    if (activeChild && activeChild.exitCode === null) {
+      activeChild.kill("SIGTERM");
+    } else {
+      rmSync(workDir, { force: true, recursive: true });
+      process.exit(130);
+    }
   });
 
   try {
@@ -275,30 +355,46 @@ export async function devElectron(config, { devUrl, ensureBinary = ensureHostEle
 
     const electronBin = await ensureBinary({
       cwd: config.cwd,
+      environment,
+      platform,
       version: config.electronVersion,
     });
 
-    const env = { ...process.env };
+    const env = { ...environment };
     delete env.ELECTRON_RUN_AS_NODE;
 
+    const electronArgs = [workDir];
+    if (
+      platform === "linux" &&
+      shouldDisableLinuxSandbox({
+        config,
+        electronBin,
+        environment: env,
+        spawnSyncFn,
+      })
+    ) {
+      electronArgs.push("--no-sandbox");
+      env.ELECTRON_DISABLE_SANDBOX = "1";
+    }
+
     await new Promise((resolve, reject) => {
-      const child = spawnProcess(electronBin, [workDir], {
+      const child = spawnProcess(electronBin, electronArgs, {
         cwd: config.cwd,
         env,
         stdio: "inherit",
       });
+      activeChild = child;
       child.once("error", reject);
       child.once("exit", (code, signal) => {
         if (code === 0 || signal === "SIGINT" || signal === "SIGTERM") {
           resolve();
         } else {
-          reject(
-            new Error(`Electron exited with ${signal || code}`),
-          );
+          reject(new Error(`Electron exited with ${signal || code}`));
         }
       });
     });
   } finally {
-    releaseCleanup();
+    detachSignals();
+    rmSync(workDir, { force: true, recursive: true });
   }
 }

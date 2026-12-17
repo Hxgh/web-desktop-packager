@@ -13,6 +13,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { resolveDesktopConfig } from "../src/config.mjs";
+import { pngToIcoBuffer, generateDefaultPng } from "../src/icons.mjs";
 import { buildTauri } from "../src/engines/tauri/index.mjs";
 import {
   createCargoToml,
@@ -27,7 +28,7 @@ function createDir(t) {
   return dir;
 }
 
-test("Tauri templates generate valid Cargo.toml, main.rs, and tauri.conf.json", () => {
+test("Tauri templates generate adaptive 1080P, theme background, kiosk, and external link handlers", () => {
   assert.equal(sanitizeCrateName("123-my.app"), "app_123_my_app");
 
   const cargo = createCargoToml({
@@ -39,29 +40,51 @@ test("Tauri templates generate valid Cargo.toml, main.rs, and tauri.conf.json", 
   assert.match(cargo, /tauri = \{ version = "2"/);
 
   const urlMain = createMainRs({
+    backgroundColor: null,
+    backgroundExplicit: false,
+    darkBackgroundColor: "#141413",
+    externalLinks: "browser",
     fullscreen: false,
-    height: 900,
+    height: 1080,
+    heightExplicit: false,
     kiosk: false,
-    minHeight: 720,
+    lightBackgroundColor: "#f7f7f5",
+    minHeight: 600,
+    minHeightExplicit: false,
     minWidth: 1024,
+    minWidthExplicit: true,
     mode: "url",
     title: "Sample",
     url: "https://example.com/",
-    width: 1440,
+    width: 1920,
+    widthExplicit: false,
   });
   assert.match(urlMain, /WebviewUrl::External\("https:\/\/example\.com\/"/);
-  assert.match(urlMain, /\.min_inner_size\(1024\.0, 720\.0\)/);
+  assert.match(urlMain, /primary_monitor\(\)/);
+  assert.match(urlMain, /work_area\(\)/);
+  assert.match(urlMain, /set_background_color/);
+  assert.match(urlMain, /on_new_window/);
+  assert.match(urlMain, /open_external_url/);
+  assert.match(urlMain, /\.min_inner_size\(1024\.0, 600\.0\)/);
 
-  const staticMain = createMainRs({
-    fullscreen: true,
-    height: 800,
-    kiosk: false,
+  const staticKioskMain = createMainRs({
+    backgroundColor: "#0b1220",
+    backgroundExplicit: true,
+    externalLinks: "ignore",
+    fullscreen: false,
+    height: 1080,
+    kiosk: true,
+    minHeight: 600,
+    minWidth: 800,
     mode: "static",
     title: "Static",
-    width: 1280,
+    width: 1920,
   });
-  assert.match(staticMain, /WebviewUrl::App\("index\.html"\.into\(\)\)/);
-  assert.match(staticMain, /\.fullscreen\(true\)/);
+  assert.match(staticKioskMain, /WebviewUrl::App\("index\.html"\.into\(\)\)/);
+  assert.match(staticKioskMain, /\.decorations\(false\)/);
+  assert.match(staticKioskMain, /\.fullscreen\(true\)/);
+  assert.match(staticKioskMain, /tauri\.localhost/);
+  assert.match(staticKioskMain, /Some\("localhost"\)/);
 
   const conf = JSON.parse(
     createTauriConfig({
@@ -77,7 +100,7 @@ test("Tauri templates generate valid Cargo.toml, main.rs, and tauri.conf.json", 
   assert.deepEqual(conf.bundle.targets, ["dmg"]);
 });
 
-test("buildTauri creates temp workspace, uses global cache target dir, extracts bundle, and cleans up", async (t) => {
+test("buildTauri isolates shared cache, preserves .ico icons, cleans bundle/lock, and removes temp dir", async (t) => {
   const cwd = createDir(t);
   const cacheDir = createDir(t);
   const prevCacheEnv = process.env.WEB_DESKTOP_CACHE_DIR;
@@ -92,8 +115,9 @@ test("buildTauri creates temp workspace, uses global cache target dir, extracts 
 
   mkdirSync(path.join(cwd, "dist"), { recursive: true });
   writeFileSync(path.join(cwd, "dist", "index.html"), "<h1>Tauri App</h1>");
+  const customIco = pngToIcoBuffer(generateDefaultPng(256));
+  writeFileSync(path.join(cwd, "custom.ico"), customIco);
 
-  // Seed a stale bundle from another project to verify shared cache isolation.
   const staleDmgDir = path.join(
     cacheDir,
     "tauri-target",
@@ -106,7 +130,16 @@ test("buildTauri creates temp workspace, uses global cache target dir, extracts 
   writeFileSync(path.join(staleDmgDir, "OtherApp_0.1.0_aarch64.dmg"), "stale");
 
   const config = resolveDesktopConfig({
-    argv: ["--engine", "tauri", "--target", "macos-arm64", "--name", "TauriDemo"],
+    argv: [
+      "--engine",
+      "tauri",
+      "--target",
+      "macos-arm64",
+      "--name",
+      "TauriDemo",
+      "--icon",
+      "custom.ico",
+    ],
     cwd,
     hostArch: "arm64",
     hostPlatform: "darwin",
@@ -124,9 +157,11 @@ test("buildTauri creates temp workspace, uses global cache target dir, extracts 
         options.env.CARGO_TARGET_DIR,
         path.join(cacheDir, "tauri-target"),
       );
-      assert.ok(existsSync(path.join(options.cwd, "Cargo.toml")));
-      assert.ok(existsSync(path.join(options.cwd, "src", "main.rs")));
-      assert.ok(existsSync(path.join(tempWorkspace, "frontend", "index.html")));
+      assert.deepEqual(
+        readFileSync(path.join(options.cwd, "icons", "icon.ico")),
+        customIco,
+      );
+      assert.ok(existsSync(path.join(options.cwd, "icons", "32x32.png")));
 
       const dmgDir = path.join(
         options.env.CARGO_TARGET_DIR,
@@ -145,12 +180,16 @@ test("buildTauri creates temp workspace, uses global cache target dir, extracts 
 
   assert.ok(tempWorkspace);
   assert.equal(existsSync(tempWorkspace), false);
+  assert.equal(
+    existsSync(path.join(cacheDir, "tauri-target", ".wdp-build.lock")),
+    false,
+  );
   assert.deepEqual(artifacts, [
     path.join(cwd, "desktop-release", "TauriDemo_1.0.0_aarch64.dmg"),
   ]);
-  assert.equal(
-    readFileSync(artifacts[0], "utf8"),
-    "fake-dmg",
+  assert.equal(readFileSync(artifacts[0], "utf8"), "fake-dmg");
+  assert.deepEqual(
+    readdirSync(cwd).sort(),
+    ["custom.ico", "desktop-release", "dist"],
   );
-  assert.deepEqual(readdirSync(cwd).sort(), ["desktop-release", "dist"]);
 });

@@ -23,7 +23,11 @@ test("CLI --help, --version, and doctor succeed without mutating files", () => {
   const help = runCli(["--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage: web-desktop-packager/);
-  assert.match(help.stdout, /--engine <electron\|tauri>/);
+  assert.match(help.stdout, /Quick Start:/);
+  assert.match(help.stdout, /Common Options:/);
+  assert.match(help.stdout, /Advanced Options:/);
+  assert.match(help.stdout, /1920x1080/);
+  assert.match(help.stdout, /--engine <(?:electron\|tauri|tauri\|electron)>/);
   assert.match(help.stdout, /--target <target>/);
 
   const version = runCli(["--version"]);
