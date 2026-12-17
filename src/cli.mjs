@@ -13,54 +13,57 @@ Alias: web-desktop
 
 Commands:
   build [source]             Package a Web URL or static output (default)
-  dev [source]               Launch desktop preview against dev server or URL
-  doctor                     Inspect local Electron / Tauri readiness
+  dev [source]               Launch desktop preview (auto-runs dev script)
+  doctor                     Check local Electron / Tauri readiness
 
 Quick Start:
-  web-desktop https://example.com --name MyApp
-  web-desktop --static --target linux-arm64
-  web-desktop dev
+  web-desktop                            Auto-build & package local web project
+  web-desktop https://example.com        Package any website into a desktop app
+  web-desktop dev                        Preview local dev server in desktop window
 
-Options:
-  --engine <electron|tauri>  Desktop runtime engine (default: electron)
-  --target <target>          Target platform/arch (default: current)
-                             e.g. linux-arm64, linux-x64, windows-x64, macos-arm64
-  --format <fmt>             Installer format (AppImage, deb, nsis, portable, dmg, zip, dir)
-  --mode <auto|url|static>   Source mode (default: auto)
-  --source <url|dir>         Web URL or local static directory
-  --url <url>                Explicit remote Web URL
-  --static-dir <dir>         Explicit static directory (default: auto-detect dist/build/out)
-  --static                   Force static mode
-  --name <name>              Desktop application display name
-  --app-id <id>              Bundle / application identifier (e.g. com.example.app)
-  --app-version <semver>     Application version (default: package.json version or 1.0.0)
-  --icon <path>              Application icon (.png, .ico, .icns, .svg)
-  --out-dir <dir>            Final output directory (default: desktop-release)
-  --config <path>            Optional JSON config file (overrides package.json "desktop")
-  --build-script <name>      Package script to run before static packaging (default: build)
-  --dev-script <name>        Package script for dev command (default: dev)
-  --dev-url <url>            Explicit local dev server URL to wait for
-  --no-build                 Skip running build script before static packaging
-  --no-spa                   Disable SPA index.html fallback in static mode
-  --port <1-65535>           Preferred local HTTP port for embedded static server
-  --width <px>               Initial window width (default: 1280)
-  --height <px>              Initial window height (default: 800)
-  --min-width <px>           Minimum window width
-  --min-height <px>          Minimum window height
-  --title <title>            Initial window title
-  --background <hex>         Window background color (default: #ffffff)
-  --fullscreen               Launch in fullscreen mode
-  --kiosk                    Launch in kiosk mode
-  --show-menu                Keep default application menu bar on Linux/Windows
-  --no-sandbox               Pass --no-sandbox on Linux
-  --gpu <auto|swiftshader|disable>
-                             Linux GPU rendering mode (default: auto)
-  --allow-insecure-https     Trust self-signed TLS certs for target origin
-  --external-links <browser|window|ignore>
-                             Handling for cross-origin window.open (default: browser)
-  --electron-version <ver>   Override Electron runtime version
+Common Options:
+  --engine <tauri|electron>  Runtime engine (default: Tauri when available, otherwise Electron)
+  --target <target>          e.g. current, linux-arm64, windows-x64, macos-arm64
+  --format <fmt>             AppImage, deb, nsis, portable, dmg, zip, dir
+  --name <name>              Application display name
+  --icon <path>              Custom icon (.png, .ico, .icns, .svg)
+  --out-dir <dir>            Output folder (default: desktop-release)
+  --static [dir]             Package static output (auto-detects dist/build/out)
+  --no-build                 Skip build script before static packaging
   -h, --help                 Show help
   -v, --version              Show version
+
+Advanced Options:
+  Source & Scripts:
+    --url <url>              Explicit Web URL
+    --static-dir <dir>       Explicit static build directory
+    --source <url|dir>       Explicit URL or static directory
+    --mode <auto|url|static> Force source mode
+    --config <path>          External JSON config file
+    --build-script <name>    Build script name (default: build)
+    --dev-script <name>      Dev script name (default: dev)
+    --dev-url <url>          Explicit dev server URL to wait for
+    --no-spa                 Disable static SPA index.html fallback
+    --port <1-65535>         Preferred port for embedded static server
+
+  Window & Display (defaults: 1920x1080 clamped to display work area):
+    --width / --height <px>  Initial window size
+    --min-width / --min-height <px>  Minimum size (default: 800x600 clamped)
+    --title <title>          Initial window title
+    --background <hex>       Override window background (auto theme-color by default)
+    --fullscreen / --kiosk   Launch in fullscreen or kiosk mode
+    --show-menu              Keep default menu bar on Linux/Windows
+
+  Runtime & Identity:
+    --app-id <id>            Bundle identifier (auto-derived from package/domain)
+    --app-version <semver>   Application version (default: package.json or 1.0.0)
+    --gpu <auto|hardware|swiftshader|disable>
+                             Linux GPU mode (default: auto)
+    --no-sandbox             Pass --no-sandbox on Linux
+    --allow-insecure-https   Trust self-signed certs for target origin (Electron)
+    --external-links <browser|window|ignore>
+                             Cross-origin window.open policy (default: browser)
+    --electron-version <ver> Override Electron runtime version
 `;
 
 function ensureNodeVersion() {
@@ -80,7 +83,7 @@ function formatDoctorReport(report) {
     `Electron Cache:   ${report.electron.cacheDir}`,
     `Project Electron: ${report.electron.projectBinary || "not installed (will use global cache on demand)"}`,
     `Cargo / Rust:     ${report.tauri.cargoReady ? "ready" : "not found"}`,
-    `Tauri CLI:        ${report.tauri.cli || "not found (optional, needed only for --engine tauri)"}`,
+    `Tauri CLI:        ${report.tauri.cli || "not found (automatic fallback to Electron)"}`,
     `Tauri Cache:      ${report.tauri.targetCacheDir}`,
   ].join("\n");
 }

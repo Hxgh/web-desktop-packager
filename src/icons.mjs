@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 
@@ -12,8 +13,11 @@ const ICON_CANDIDATES = [
   "public/favicon.png",
   "icon.icns",
   "icon.ico",
+  "public/favicon.ico",
+  "favicon.ico",
   "icon.svg",
   "public/icon.svg",
+  "public/favicon.svg",
 ];
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -95,12 +99,30 @@ function paethPredictor(a, b, c) {
   return c;
 }
 
+function samplesPerPixel(colorType) {
+  switch (colorType) {
+    case 0:
+    case 3:
+      return 1;
+    case 2:
+      return 3;
+    case 4:
+      return 2;
+    case 6:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
 export function decodePngRgba(buffer) {
   const { width, height } = readPngDimensions(buffer);
   let offset = 8;
   let bitDepth = 0;
   let colorType = 0;
   let interlace = 0;
+  let palette = null;
+  let trns = null;
   const idatParts = [];
 
   while (offset + 8 <= buffer.length) {
@@ -116,6 +138,10 @@ export function decodePngRgba(buffer) {
       bitDepth = data[8];
       colorType = data[9];
       interlace = data[12];
+    } else if (type === "PLTE") {
+      palette = data;
+    } else if (type === "tRNS") {
+      trns = data;
     } else if (type === "IDAT") {
       idatParts.push(data);
     } else if (type === "IEND") {
@@ -124,27 +150,31 @@ export function decodePngRgba(buffer) {
     offset = dataEnd + 4;
   }
 
-  if (bitDepth !== 8 || interlace !== 0 || (colorType !== 6 && colorType !== 2)) {
+  const spp = samplesPerPixel(colorType);
+  if (
+    spp === 0 ||
+    interlace !== 0 ||
+    ![1, 2, 4, 8, 16].includes(bitDepth) ||
+    (colorType === 3 && !palette)
+  ) {
     return null;
   }
 
-  const channels = colorType === 6 ? 4 : 3;
-  const stride = width * channels;
+  const bpp = Math.max(1, Math.ceil((spp * bitDepth) / 8));
+  const rowBytes = Math.ceil((width * spp * bitDepth) / 8);
   const raw = zlib.inflateSync(Buffer.concat(idatParts));
-  const reconstructed = Buffer.alloc(height * stride);
+  const reconstructed = Buffer.alloc(height * rowBytes);
 
   for (let y = 0; y < height; y += 1) {
-    const rowIn = y * (stride + 1);
+    const rowIn = y * (rowBytes + 1);
     const filter = raw[rowIn];
-    const rowOut = y * stride;
-    for (let x = 0; x < stride; x += 1) {
+    const rowOut = y * rowBytes;
+    for (let x = 0; x < rowBytes; x += 1) {
       const value = raw[rowIn + 1 + x];
-      const left = x >= channels ? reconstructed[rowOut + x - channels] : 0;
-      const up = y > 0 ? reconstructed[rowOut - stride + x] : 0;
+      const left = x >= bpp ? reconstructed[rowOut + x - bpp] : 0;
+      const up = y > 0 ? reconstructed[rowOut - rowBytes + x] : 0;
       const upLeft =
-        y > 0 && x >= channels
-          ? reconstructed[rowOut - stride + x - channels]
-          : 0;
+        y > 0 && x >= bpp ? reconstructed[rowOut - rowBytes + x - bpp] : 0;
 
       let out;
       if (filter === 0) out = value;
@@ -158,17 +188,89 @@ export function decodePngRgba(buffer) {
     }
   }
 
-  if (channels === 4) {
-    return { height, pixels: reconstructed, width };
+  const rgba = Buffer.alloc(width * height * 4);
+  const readRawSample = (rowOffset, sampleIndex) => {
+    if (bitDepth === 8) {
+      return reconstructed[rowOffset + sampleIndex];
+    }
+    if (bitDepth === 16) {
+      return reconstructed[rowOffset + sampleIndex * 2];
+    }
+    const bitPos = sampleIndex * bitDepth;
+    const byteVal = reconstructed[rowOffset + (bitPos >> 3)];
+    const shift = 8 - bitDepth - (bitPos & 7);
+    const mask = (1 << bitDepth) - 1;
+    return (byteVal >> shift) & mask;
+  };
+  const readSample = (rowOffset, sampleIndex) => {
+    const rawSample = readRawSample(rowOffset, sampleIndex);
+    if (bitDepth >= 8 || colorType === 3) {
+      return rawSample;
+    }
+    const mask = (1 << bitDepth) - 1;
+    return Math.round((rawSample * 255) / mask);
+  };
+
+  for (let y = 0; y < height; y += 1) {
+    const rowOut = y * rowBytes;
+    for (let x = 0; x < width; x += 1) {
+      const dst = (y * width + x) * 4;
+      const baseSample = x * spp;
+
+      if (colorType === 6) {
+        rgba[dst] = readSample(rowOut, baseSample);
+        rgba[dst + 1] = readSample(rowOut, baseSample + 1);
+        rgba[dst + 2] = readSample(rowOut, baseSample + 2);
+        rgba[dst + 3] = readSample(rowOut, baseSample + 3);
+      } else if (colorType === 2) {
+        const r = readSample(rowOut, baseSample);
+        const g = readSample(rowOut, baseSample + 1);
+        const b = readSample(rowOut, baseSample + 2);
+        let a = 255;
+        if (trns && trns.length >= 6) {
+          const tr = trns.readUInt16BE(0) & 0xff;
+          const tg = trns.readUInt16BE(2) & 0xff;
+          const tb = trns.readUInt16BE(4) & 0xff;
+          if (r === tr && g === tg && b === tb) {
+            a = 0;
+          }
+        }
+        rgba[dst] = r;
+        rgba[dst + 1] = g;
+        rgba[dst + 2] = b;
+        rgba[dst + 3] = a;
+      } else if (colorType === 3) {
+        const idx = readSample(rowOut, baseSample);
+        const pOff = idx * 3;
+        rgba[dst] = pOff + 2 < palette.length ? palette[pOff] : 0;
+        rgba[dst + 1] = pOff + 2 < palette.length ? palette[pOff + 1] : 0;
+        rgba[dst + 2] = pOff + 2 < palette.length ? palette[pOff + 2] : 0;
+        rgba[dst + 3] = trns && idx < trns.length ? trns[idx] : 255;
+      } else if (colorType === 0) {
+        const rawGray = readRawSample(rowOut, baseSample);
+        const gray = readSample(rowOut, baseSample);
+        let a = 255;
+        if (trns && trns.length >= 2) {
+          const trnsVal = bitDepth === 16 ? trns.readUInt16BE(0) >> 8 : trns.readUInt16BE(0);
+          if (trnsVal === rawGray) {
+            a = 0;
+          }
+        }
+        rgba[dst] = gray;
+        rgba[dst + 1] = gray;
+        rgba[dst + 2] = gray;
+        rgba[dst + 3] = a;
+      } else if (colorType === 4) {
+        const gray = readSample(rowOut, baseSample);
+        const a = readSample(rowOut, baseSample + 1);
+        rgba[dst] = gray;
+        rgba[dst + 1] = gray;
+        rgba[dst + 2] = gray;
+        rgba[dst + 3] = a;
+      }
+    }
   }
 
-  const rgba = Buffer.alloc(width * height * 4);
-  for (let i = 0, j = 0; i < reconstructed.length; i += 3, j += 4) {
-    rgba[j] = reconstructed[i];
-    rgba[j + 1] = reconstructed[i + 1];
-    rgba[j + 2] = reconstructed[i + 2];
-    rgba[j + 3] = 255;
-  }
   return { height, pixels: rgba, width };
 }
 
@@ -180,7 +282,7 @@ export function resizePngBuffer(pngBuffer, targetSize) {
 
   if (process.platform === "darwin" && existsSync("/usr/bin/sips")) {
     const tempDir = path.join(
-      process.env.TMPDIR || "/tmp",
+      os.tmpdir(),
       `wdp-sips-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
     mkdirSync(tempDir, { recursive: true });
@@ -204,7 +306,7 @@ export function resizePngBuffer(pngBuffer, targetSize) {
   const decoded = decodePngRgba(pngBuffer);
   if (!decoded) {
     throw new Error(
-      `Icon PNG (${width}x${height}) cannot be resized automatically on this host; please provide a 256x256 or 512x512 8-bit RGBA PNG.`,
+      `Icon PNG (${width}x${height}) cannot be resized automatically on this host; please provide a 256x256 or 512x512 PNG.`,
     );
   }
 
@@ -249,7 +351,9 @@ export function resizePngBuffer(pngBuffer, targetSize) {
 export function pngToIcoBuffer(pngBuffer) {
   const { width, height } = readPngDimensions(pngBuffer);
   const sizedPng =
-    width > 256 || height > 256 ? resizePngBuffer(pngBuffer, 256) : pngBuffer;
+    width > 256 || height > 256 || width !== height
+      ? resizePngBuffer(pngBuffer, Math.min(256, Math.max(width, height)))
+      : pngBuffer;
   const dims = readPngDimensions(sizedPng);
 
   const header = Buffer.alloc(6);
@@ -270,29 +374,92 @@ export function pngToIcoBuffer(pngBuffer) {
   return Buffer.concat([header, entry, sizedPng]);
 }
 
-export function pngToIcnsBuffer(pngBuffer) {
-  const { width, height } = readPngDimensions(pngBuffer);
-  let sized = pngBuffer;
-  if (width < 256 || height < 256) {
-    sized = resizePngBuffer(pngBuffer, 512);
-  }
-  const dims = readPngDimensions(sized);
-  const chunkType =
-    dims.width >= 1024 ? "ic10" : dims.width >= 512 ? "ic09" : "ic08";
-
-  const chunkHeader = Buffer.alloc(8);
-  chunkHeader.write(chunkType, 0, "ascii");
-  chunkHeader.writeUInt32BE(8 + sized.length, 4);
-
-  const totalLength = 8 + 8 + sized.length;
-  const fileHeader = Buffer.alloc(8);
-  fileHeader.write("icns", 0, "ascii");
-  fileHeader.writeUInt32BE(totalLength, 4);
-
-  return Buffer.concat([fileHeader, chunkHeader, sized]);
+function icnsChunk(type, payload) {
+  const header = Buffer.alloc(8);
+  header.write(type, 0, "ascii");
+  header.writeUInt32BE(8 + payload.length, 4);
+  return Buffer.concat([header, payload]);
 }
 
-export function generateDefaultPng(size = 256) {
+export function pngToIcnsBuffer(pngBuffer) {
+  const { width, height } = readPngDimensions(pngBuffer);
+  const maxDim = Math.max(width, height);
+  const chunks = [];
+
+  if (maxDim >= 1024) {
+    chunks.push(icnsChunk("ic10", resizePngBuffer(pngBuffer, 1024)));
+  }
+  if (maxDim >= 512) {
+    chunks.push(icnsChunk("ic09", resizePngBuffer(pngBuffer, 512)));
+    chunks.push(icnsChunk("ic08", resizePngBuffer(pngBuffer, 256)));
+  } else {
+    chunks.push(icnsChunk("ic08", resizePngBuffer(pngBuffer, 256)));
+    chunks.push(icnsChunk("ic09", resizePngBuffer(pngBuffer, 512)));
+  }
+
+  const body = Buffer.concat(chunks);
+  const fileHeader = Buffer.alloc(8);
+  fileHeader.write("icns", 0, "ascii");
+  fileHeader.writeUInt32BE(8 + body.length, 4);
+  return Buffer.concat([fileHeader, body]);
+}
+
+export function rasterizeSvgToPng(svgPath, size = 512) {
+  const tempDir = path.join(
+    os.tmpdir(),
+    `wdp-svg-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  );
+  mkdirSync(tempDir, { recursive: true });
+  const outPng = path.join(tempDir, "icon.png");
+
+  try {
+    if (process.platform === "darwin" && existsSync("/usr/bin/qlmanage")) {
+      const res = spawnSync(
+        "/usr/bin/qlmanage",
+        ["-t", "-s", String(size), "-o", tempDir, svgPath],
+        { stdio: "ignore" },
+      );
+      const qlOut = path.join(tempDir, `${path.basename(svgPath)}.png`);
+      if (res.status === 0 && existsSync(qlOut)) {
+        return resizePngBuffer(readFileSync(qlOut), size);
+      }
+    }
+
+    const candidates = [
+      ["rsvg-convert", ["-w", String(size), "-h", String(size), svgPath, "-o", outPng]],
+      ["resvg", ["-w", String(size), "-h", String(size), svgPath, outPng]],
+      ["magick", ["-background", "none", svgPath, "-resize", `${size}x${size}`, outPng]],
+      ["inkscape", [svgPath, "--export-type=png", `-w`, String(size), `-h`, String(size), "-o", outPng]],
+    ];
+
+    for (const [cmd, args] of candidates) {
+      const res = spawnSync(cmd, args, {
+        shell: process.platform === "win32",
+        stdio: "ignore",
+      });
+      if (res.status === 0 && existsSync(outPng)) {
+        return resizePngBuffer(readFileSync(outPng), size);
+      }
+    }
+
+    if (process.platform === "darwin" && existsSync("/usr/bin/sips")) {
+      const res = spawnSync(
+        "/usr/bin/sips",
+        ["-s", "format", "png", "-z", String(size), String(size), svgPath, "--out", outPng],
+        { stdio: "ignore" },
+      );
+      if (res.status === 0 && existsSync(outPng)) {
+        return readFileSync(outPng);
+      }
+    }
+
+    return null;
+  } finally {
+    rmSync(tempDir, { force: true, recursive: true });
+  }
+}
+
+export function generateDefaultPng(size = 512) {
   const pixels = Buffer.alloc(size * size * 4);
   const margin = Math.round(size * 0.08);
   const radius = Math.round(size * 0.22);
@@ -318,7 +485,6 @@ export function generateDefaultPng(size = 256) {
       pixels[idx + 2] = Math.round(210 + t * 35);
       pixels[idx + 3] = 255;
 
-      // Minimal window glyph inside the rounded badge.
       const winLeft = Math.round(size * 0.26);
       const winRight = Math.round(size * 0.74);
       const winTop = Math.round(size * 0.30);
@@ -343,56 +509,20 @@ export function generateDefaultPng(size = 256) {
   return encodeRgbaPng(size, size, pixels);
 }
 
-export function discoverIconPath(cwd) {
+export function discoverIconPath(cwd, staticDir) {
+  const roots = staticDir ? [cwd, staticDir] : [cwd];
   for (const candidate of ICON_CANDIDATES) {
-    const fullPath = path.join(cwd, candidate);
-    if (existsSync(fullPath)) {
-      return fullPath;
+    for (const root of roots) {
+      const fullPath = path.join(root, candidate);
+      if (existsSync(fullPath)) {
+        return fullPath;
+      }
     }
   }
   return undefined;
 }
 
-export function preparePlatformIcons({ iconPath, workDir }) {
-  if (!iconPath) {
-    return {};
-  }
-  if (!existsSync(iconPath)) {
-    throw new Error(`Icon file not found: ${iconPath}`);
-  }
-
-  const iconsDir = path.join(workDir, ".icons");
-  mkdirSync(iconsDir, { recursive: true });
-  const ext = path.extname(iconPath).toLowerCase();
-
-  if (ext === ".ico") {
-    return { windows: iconPath };
-  }
-  if (ext === ".icns") {
-    return { macos: iconPath };
-  }
-  if (ext === ".svg") {
-    return { linux: iconPath };
-  }
-  if (ext !== ".png") {
-    throw new Error(
-      `Unsupported icon format "${ext}". Use .png, .ico, .icns, or .svg.`,
-    );
-  }
-
-  const pngBuffer = readFileSync(iconPath);
-  const dims = readPngDimensions(pngBuffer);
-  const linuxPngPath = path.join(iconsDir, "icon-512.png");
-  const linuxPng =
-    Math.max(dims.width, dims.height) < 256
-      ? resizePngBuffer(pngBuffer, 512)
-      : pngBuffer;
-  writeFileSync(linuxPngPath, linuxPng);
-
-  const icoPath = path.join(iconsDir, "icon.ico");
-  writeFileSync(icoPath, pngToIcoBuffer(linuxPng));
-
-  const icnsPath = path.join(iconsDir, "icon.icns");
+function buildIcnsFromPng(pngBuffer, pngFilePath, iconsDir, icnsPath) {
   if (
     process.platform === "darwin" &&
     existsSync("/usr/bin/sips") &&
@@ -416,7 +546,7 @@ export function preparePlatformIcons({ iconPath, workDir }) {
     for (const [px, label] of sizes) {
       const res = spawnSync(
         "/usr/bin/sips",
-        ["-z", String(px), String(px), linuxPngPath, "--out", path.join(iconsetDir, `icon_${label}.png`)],
+        ["-z", String(px), String(px), pngFilePath, "--out", path.join(iconsetDir, `icon_${label}.png`)],
         { stdio: "ignore" },
       );
       if (res.status !== 0) {
@@ -430,15 +560,28 @@ export function preparePlatformIcons({ iconPath, workDir }) {
         ["-c", "icns", iconsetDir, "-o", icnsPath],
         { stdio: "ignore" },
       );
-      if (iconutilRes.status !== 0) {
-        writeFileSync(icnsPath, pngToIcnsBuffer(linuxPng));
+      if (iconutilRes.status === 0 && existsSync(icnsPath)) {
+        return;
       }
-    } else {
-      writeFileSync(icnsPath, pngToIcnsBuffer(linuxPng));
     }
-  } else {
-    writeFileSync(icnsPath, pngToIcnsBuffer(linuxPng));
   }
+  writeFileSync(icnsPath, pngToIcnsBuffer(pngBuffer));
+}
+
+function prepareFromPngBuffer(pngBuffer, iconsDir) {
+  const dims = readPngDimensions(pngBuffer);
+  const normalizedPng =
+    Math.max(dims.width, dims.height) < 256 || dims.width !== dims.height
+      ? resizePngBuffer(pngBuffer, Math.max(256, Math.min(512, Math.max(dims.width, dims.height))))
+      : pngBuffer;
+  const linuxPngPath = path.join(iconsDir, "icon-512.png");
+  writeFileSync(linuxPngPath, normalizedPng);
+
+  const icoPath = path.join(iconsDir, "icon.ico");
+  writeFileSync(icoPath, pngToIcoBuffer(normalizedPng));
+
+  const icnsPath = path.join(iconsDir, "icon.icns");
+  buildIcnsFromPng(normalizedPng, linuxPngPath, iconsDir, icnsPath);
 
   return {
     linux: linuxPngPath,
@@ -446,4 +589,50 @@ export function preparePlatformIcons({ iconPath, workDir }) {
     png: linuxPngPath,
     windows: icoPath,
   };
+}
+
+export function preparePlatformIcons({
+  iconExplicit = false,
+  iconPath,
+  workDir,
+}) {
+  const iconsDir = path.join(workDir, ".icons");
+  mkdirSync(iconsDir, { recursive: true });
+
+  if (!iconPath) {
+    return prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
+  }
+  if (!existsSync(iconPath)) {
+    throw new Error(`Icon file not found: ${iconPath}`);
+  }
+
+  const ext = path.extname(iconPath).toLowerCase();
+
+  if (ext === ".ico") {
+    const fallback = prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
+    return { ...fallback, windows: iconPath };
+  }
+  if (ext === ".icns") {
+    const fallback = prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
+    return { ...fallback, macos: iconPath };
+  }
+  if (ext === ".svg") {
+    const rasterized = rasterizeSvgToPng(iconPath, 512);
+    if (rasterized) {
+      const converted = prepareFromPngBuffer(rasterized, iconsDir);
+      return { ...converted, linux: iconPath };
+    }
+    if (!iconExplicit) {
+      const fallback = prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
+      return { ...fallback, linux: iconPath };
+    }
+    return { linux: iconPath, svgRasterizeFailed: true };
+  }
+  if (ext !== ".png") {
+    throw new Error(
+      `Unsupported icon format "${ext}". Use .png, .ico, .icns, or .svg.`,
+    );
+  }
+
+  return prepareFromPngBuffer(readFileSync(iconPath), iconsDir);
 }

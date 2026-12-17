@@ -9,7 +9,12 @@ import {
   getTauriTargetDir,
   resolveElectronBuilder,
 } from "./cache.mjs";
-import { DEFAULT_ELECTRON_VERSION, resolveDesktopConfig } from "./config.mjs";
+import {
+  applyHtmlMetadata,
+  DEFAULT_ELECTRON_VERSION,
+  detectDefaultStaticDir,
+  resolveDesktopConfig,
+} from "./config.mjs";
 import { buildElectron, devElectron } from "./engines/electron/index.mjs";
 import {
   buildTauri,
@@ -73,6 +78,10 @@ export async function startDevServer({
   const childEnv = {
     ...environment,
     BROWSER: "none",
+    ...(cmd.manager === "pnpm" &&
+    environment.pnpm_config_verify_deps_before_run === undefined
+      ? { pnpm_config_verify_deps_before_run: "false" }
+      : {}),
   };
   const child = spawnProcess(cmd.command, cmd.args, {
     cwd,
@@ -80,6 +89,12 @@ export async function startDevServer({
     env: childEnv,
     shell: platform === "win32",
     stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let stopping = false;
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
   });
 
   const killTree = (signal) => {
@@ -105,15 +120,38 @@ export async function startDevServer({
   };
 
   const stop = () => {
-    if (child.exitCode !== null || child.killed) {
-      return;
+    stopping = true;
+    if (exited || child.exitCode !== null || child.killed) {
+      return Promise.resolve();
     }
-    killTree("SIGTERM");
-    setTimeout(() => {
-      if (child.exitCode === null) {
-        killTree("SIGKILL");
+    return new Promise((resolve) => {
+      let finished = false;
+      let forceTimer;
+      let resolveTimer;
+      const done = () => {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        clearTimeout(forceTimer);
+        clearTimeout(resolveTimer);
+        child.off("exit", done);
+        resolve();
+      };
+      resolveTimer = setTimeout(done, 3500);
+      resolveTimer.unref();
+      forceTimer = setTimeout(() => {
+        if (!exited && child.exitCode === null) {
+          killTree("SIGKILL");
+        }
+      }, 3000);
+      forceTimer.unref();
+      child.once("exit", done);
+      killTree("SIGTERM");
+      if (exited || child.exitCode !== null) {
+        done();
       }
-    }, 3000).unref();
+    });
   };
 
   try {
@@ -145,6 +183,9 @@ export async function startDevServer({
       };
 
       const onData = (stream, chunk) => {
+        if (stopping) {
+          return;
+        }
         const text = chunk.toString("utf8");
         stream.write(text);
         if (!devUrl) {
@@ -187,7 +228,7 @@ export async function startDevServer({
 
     return { stop, url: resolvedUrl };
   } catch (error) {
-    stop();
+    await stop();
     throw error;
   }
 }
@@ -223,7 +264,9 @@ export function runDoctor({
     packageManager: detectPackageManager(cwd, environment),
     tauri: {
       cargoReady,
-      cli: tauriCli ? `${tauriCli.command} ${tauriCli.argsPrefix.join(" ")}`.trim() : null,
+      cli: tauriCli
+        ? `${tauriCli.command} ${tauriCli.argsPrefix.join(" ")}`.trim()
+        : null,
       targetCacheDir: getTauriTargetDir(environment, platform),
     },
   };
@@ -237,7 +280,7 @@ export async function runPackager({
   environment = process.env,
   platform = process.platform,
 }) {
-  const config = resolveDesktopConfig({
+  let config = resolveDesktopConfig({
     argv,
     cwd,
     hostArch: arch,
@@ -267,7 +310,11 @@ export async function runPackager({
       if (config.engine === "tauri") {
         await (deps.devTauri || devTauri)(config, { devUrl: config.url });
       } else {
-        await (deps.devElectron || devElectron)(config, { devUrl: config.url });
+        await (deps.devElectron || devElectron)(config, {
+          devUrl: config.url,
+          environment,
+          platform,
+        });
       }
       return { command: "dev", engine: config.engine, url: config.url };
     }
@@ -284,10 +331,14 @@ export async function runPackager({
         if (config.engine === "tauri") {
           await (deps.devTauri || devTauri)(config, { devUrl: server.url });
         } else {
-          await (deps.devElectron || devElectron)(config, { devUrl: server.url });
+          await (deps.devElectron || devElectron)(config, {
+            devUrl: server.url,
+            environment,
+            platform,
+          });
         }
       } finally {
-        server.stop();
+        await server.stop();
       }
       return { command: "dev", engine: config.engine, url: server.url };
     }
@@ -300,7 +351,10 @@ export async function runPackager({
       if (config.engine === "tauri") {
         await (deps.devTauri || devTauri)(staticConfig);
       } else {
-        await (deps.devElectron || devElectron)(staticConfig);
+        await (deps.devElectron || devElectron)(staticConfig, {
+          environment,
+          platform,
+        });
       }
       return {
         command: "dev",
@@ -326,6 +380,11 @@ export async function runPackager({
       config.buildScript,
     );
     runCmd(buildCmd.command, buildCmd.args, cwd, environment, platform);
+
+    const postBuildStaticDir = config.staticDirExplicit
+      ? config.staticDir
+      : path.resolve(cwd, detectDefaultStaticDir(cwd));
+    config = applyHtmlMetadata(config, { staticDir: postBuildStaticDir });
   }
 
   const artifacts =

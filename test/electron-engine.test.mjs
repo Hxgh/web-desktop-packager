@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { resolveDesktopConfig } from "../src/config.mjs";
-import { buildElectron } from "../src/engines/electron/index.mjs";
+import { buildElectron, devElectron } from "../src/engines/electron/index.mjs";
 import { generateDefaultPng } from "../src/icons.mjs";
 
 function createDir(t) {
@@ -113,4 +114,92 @@ test("buildElectron cleans up temp workspace even when electron-builder fails", 
 
   assert.ok(stagedDir);
   assert.equal(existsSync(stagedDir), false);
+});
+
+test("buildElectron filters cwd metadata/output dirs when staticDir equals cwd and sets executableArgs for noSandbox", async (t) => {
+  const cwd = createDir(t);
+  writeFileSync(path.join(cwd, "index.html"), "<h1>Root Static</h1>");
+  mkdirSync(path.join(cwd, "desktop-release"), { recursive: true });
+  writeFileSync(path.join(cwd, "desktop-release", "old.AppImage"), "old");
+  mkdirSync(path.join(cwd, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(path.join(cwd, "node_modules", "pkg", "index.js"), "x");
+  mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
+
+  const config = resolveDesktopConfig({
+    argv: [".", "--target", "linux-arm64", "--name", "RootStatic", "--no-sandbox"],
+    cwd,
+  });
+
+  let stagedWebDist = [];
+  let builderLinuxConfig;
+  await buildElectron(config, {
+    electronBuilder: {
+      Arch: { arm64: 3, universal: 4, x64: 1 },
+      Platform: {
+        LINUX: { createTarget: () => ({}) },
+        MAC: { createTarget: () => ({}) },
+        WINDOWS: { createTarget: () => ({}) },
+      },
+      async build(options) {
+        stagedWebDist = readdirSync(path.join(options.projectDir, "web-dist")).sort();
+        builderLinuxConfig = options.config.linux;
+        const outDir = options.config.directories.output;
+        mkdirSync(outDir, { recursive: true });
+        const artifact = path.join(outDir, "RootStatic-1.0.0-linux-arm64.AppImage");
+        writeFileSync(artifact, "fake-appimage");
+        return [artifact];
+      },
+    },
+    hostPlatform: "darwin",
+  });
+
+  assert.deepEqual(stagedWebDist, ["index.html"]);
+  assert.deepEqual(builderLinuxConfig.executableArgs, ["--no-sandbox"]);
+});
+
+test("devElectron appends --no-sandbox on Linux when requested or when unprivileged userns fails", async (t) => {
+  const cwd = createDir(t);
+  const electronDir = createDir(t);
+  const electronBin = path.join(electronDir, "electron");
+  writeFileSync(electronBin, "");
+  writeFileSync(path.join(electronDir, "chrome-sandbox"), "");
+  writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "linux-dev" }));
+
+  const runMock = async ({ argv, unshareStatus }) => {
+    const config = resolveDesktopConfig({ argv, cwd });
+    const seen = {};
+    await devElectron(config, {
+      devUrl: "http://127.0.0.1:8000/",
+      ensureBinary: async () => electronBin,
+      environment: {},
+      platform: "linux",
+      spawnProcess(_bin, args, options) {
+        seen.args = args;
+        seen.env = options.env;
+        const child = new EventEmitter();
+        child.exitCode = null;
+        child.kill = () => {};
+        setImmediate(() => {
+          child.exitCode = 0;
+          child.emit("exit", 0, null);
+        });
+        return child;
+      },
+      spawnSyncFn: () => ({ status: unshareStatus }),
+    });
+    return seen;
+  };
+
+  const blocked = await runMock({ argv: ["dev"], unshareStatus: 1 });
+  assert.ok(blocked.args.includes("--no-sandbox"));
+  assert.equal(blocked.env.ELECTRON_DISABLE_SANDBOX, "1");
+
+  const allowed = await runMock({ argv: ["dev"], unshareStatus: 0 });
+  assert.equal(allowed.args.includes("--no-sandbox"), false);
+  assert.equal(allowed.env.ELECTRON_DISABLE_SANDBOX, undefined);
+
+  const explicit = await runMock({ argv: ["dev", "--no-sandbox"], unshareStatus: 0 });
+  assert.ok(explicit.args.includes("--no-sandbox"));
+  assert.equal(explicit.env.ELECTRON_DISABLE_SANDBOX, "1");
 });
