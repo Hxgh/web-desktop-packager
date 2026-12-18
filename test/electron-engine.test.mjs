@@ -56,7 +56,7 @@ test("buildElectron stages in temp dir, extracts deliverables only, and cleans u
   writeFileSync(path.join(cwd, "icon.png"), generateDefaultPng(512));
 
   const config = resolveDesktopConfig({
-    argv: ["--target", "linux-arm64", "--name", "Sample"],
+    argv: ["--engine", "electron", "--target", "linux-arm64", "--name", "Sample"],
     cwd,
   });
 
@@ -87,7 +87,7 @@ test("buildElectron stages in temp dir, extracts deliverables only, and cleans u
 test("buildElectron cleans up temp workspace even when electron-builder fails", async (t) => {
   const cwd = createDir(t);
   const config = resolveDesktopConfig({
-    argv: ["https://example.com", "--target", "linux-x64", "--name", "FailApp"],
+    argv: ["--engine", "electron", "https://example.com", "--target", "linux-x64", "--name", "FailApp"],
     cwd,
   });
 
@@ -127,7 +127,7 @@ test("buildElectron filters cwd metadata/output dirs when staticDir equals cwd a
   writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
 
   const config = resolveDesktopConfig({
-    argv: [".", "--target", "linux-arm64", "--name", "RootStatic", "--no-sandbox"],
+    argv: ["--engine", "electron", ".", "--target", "linux-arm64", "--name", "RootStatic", "--no-sandbox"],
     cwd,
   });
 
@@ -191,15 +191,15 @@ test("devElectron appends --no-sandbox on Linux when requested or when unprivile
     return seen;
   };
 
-  const blocked = await runMock({ argv: ["dev"], unshareStatus: 1 });
+  const blocked = await runMock({ argv: ["dev", "--engine", "electron"], unshareStatus: 1 });
   assert.ok(blocked.args.includes("--no-sandbox"));
   assert.equal(blocked.env.ELECTRON_DISABLE_SANDBOX, "1");
 
-  const allowed = await runMock({ argv: ["dev"], unshareStatus: 0 });
+  const allowed = await runMock({ argv: ["dev", "--engine", "electron"], unshareStatus: 0 });
   assert.equal(allowed.args.includes("--no-sandbox"), false);
   assert.equal(allowed.env.ELECTRON_DISABLE_SANDBOX, undefined);
 
-  const explicit = await runMock({ argv: ["dev", "--no-sandbox"], unshareStatus: 0 });
+  const explicit = await runMock({ argv: ["dev", "--engine", "electron", "--no-sandbox"], unshareStatus: 0 });
   assert.ok(explicit.args.includes("--no-sandbox"));
   assert.equal(explicit.env.ELECTRON_DISABLE_SANDBOX, "1");
 });

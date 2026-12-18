@@ -4,7 +4,7 @@
 import { readFileSync as readFileSync7 } from "node:fs";
 
 // src/packager.mjs
-import { spawn as spawn3, spawnSync as spawnSync5 } from "node:child_process";
+import { spawn as spawn3, spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync8 } from "node:fs";
 import path8 from "node:path";
 
@@ -242,276 +242,29 @@ async function ensureHostElectronBinary({
 }
 
 // src/config.mjs
-import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
-import { spawnSync as spawnSync2 } from "node:child_process";
-import path4 from "node:path";
+import { existsSync as existsSync5, readFileSync as readFileSync5 } from "node:fs";
 
-// src/html-meta.mjs
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path2 from "node:path";
-var BOILERPLATE_TITLES = /* @__PURE__ */ new Set([
-  "app",
-  "create next app",
-  "document",
-  "index",
-  "loading",
-  "loading...",
-  "next.js",
-  "react app",
-  "untitled",
-  "vite + react",
-  "vite + react + ts",
-  "vite + vue",
-  "vite + vue + ts",
-  "vite app",
-  "web app",
-  "welcome"
-]);
-function decodeHtmlEntities(text) {
-  return text.replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec))).replace(
-    /&#x([0-9a-fA-F]+);/g,
-    (_m, hex) => String.fromCodePoint(Number.parseInt(hex, 16))
-  ).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
-}
-function parseAttributes(tagContent) {
-  const attrs = {};
-  const attrRegex = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  for (const match of tagContent.matchAll(attrRegex)) {
-    const key = match[1].toLowerCase();
-    const val = match[2] ?? match[3] ?? match[4] ?? "";
-    attrs[key] = decodeHtmlEntities(val).trim();
-  }
-  return attrs;
-}
-function normalizeHexColor(value) {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const raw = value.trim();
-  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
-    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`.toLowerCase();
-  }
-  if (/^#[0-9a-fA-F]{4}$/.test(raw)) {
-    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}${raw[4]}${raw[4]}`.toLowerCase();
-  }
-  if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(raw)) {
-    return raw.toLowerCase();
-  }
-  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:1|0?\.\d+|0))?\s*\)$/i.exec(
-    raw
-  );
-  if (rgbMatch) {
-    const channels = [rgbMatch[1], rgbMatch[2], rgbMatch[3]].map((n) => Number(n));
-    if (channels.every((c) => c >= 0 && c <= 255)) {
-      return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
-    }
-  }
-  return null;
-}
-function cleanHtmlTitle(rawTitle) {
-  if (typeof rawTitle !== "string") {
-    return void 0;
-  }
-  const normalized = decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim();
-  if (!normalized) {
-    return void 0;
-  }
-  if (BOILERPLATE_TITLES.has(normalized.toLowerCase()) || normalized.includes("{{") || normalized.includes("${") || /%[A-Z0-9_]+%/.test(normalized)) {
-    return void 0;
-  }
-  return normalized;
-}
-function parseIconSizeScore(sizesValue) {
-  if (!sizesValue || typeof sizesValue !== "string") {
-    return 0;
-  }
-  if (sizesValue.toLowerCase() === "any") {
-    return 512;
-  }
-  let max = 0;
-  for (const token of sizesValue.split(/\s+/)) {
-    const match = /^(\d+)x(\d+)$/i.exec(token.trim());
-    if (match) {
-      max = Math.max(max, Number(match[1]), Number(match[2]));
-    }
-  }
-  return max;
-}
-function resolveLocalAsset(href, { baseHref, htmlDir, assetRoots }) {
-  if (!href || /^(?:https?:|data:|javascript:|blob:|\/\/)/i.test(href)) {
-    return void 0;
-  }
-  const cleanHref = href.split(/[?#]/, 1)[0].trim();
-  if (!cleanHref) {
-    return void 0;
-  }
-  let effectivePath = cleanHref;
-  if (baseHref && !cleanHref.startsWith("/") && !/^(?:https?:|\/\/)/i.test(baseHref)) {
-    const cleanBase = baseHref.split(/[?#]/, 1)[0].trim();
-    if (cleanBase.startsWith("/")) {
-      effectivePath = path2.posix.join(cleanBase, cleanHref);
-    } else if (cleanBase) {
-      effectivePath = path2.posix.join(cleanBase, cleanHref);
-    }
-  }
-  const candidates = [];
-  if (effectivePath.startsWith("/")) {
-    const trimmed = effectivePath.replace(/^\/+/, "");
-    for (const root of assetRoots) {
-      if (root) {
-        candidates.push(path2.join(root, trimmed));
-      }
-    }
-  } else {
-    candidates.push(path2.resolve(htmlDir, effectivePath));
-    for (const root of assetRoots) {
-      if (root) {
-        candidates.push(path2.resolve(root, effectivePath));
-      }
-    }
-  }
-  for (const candidate of candidates) {
-    if (existsSync2(candidate)) {
-      return candidate;
-    }
-  }
-  return void 0;
-}
-function scoreIconCandidate({ ext, rel, sizeScore }) {
-  let score = sizeScore;
-  if (ext === ".png") score += 400;
-  else if (ext === ".svg") score += 280;
-  else if (ext === ".icns" || ext === ".ico") score += 200;
-  else return -1;
-  if (rel.includes("apple-touch-icon")) {
-    score += 40;
-  }
-  return score;
-}
-function findHtmlCandidates({ cwd, staticDir }) {
-  const candidates = [];
-  if (staticDir) {
-    const staticHtml = path2.join(staticDir, "index.html");
-    if (existsSync2(staticHtml)) {
-      candidates.push({
-        assetRoots: [staticDir, path2.join(cwd, "public"), cwd],
-        htmlPath: staticHtml
-      });
-    }
-  }
-  for (const rel of ["index.html", "src/index.html", "public/index.html"]) {
-    const htmlPath = path2.join(cwd, rel);
-    if (existsSync2(htmlPath)) {
-      candidates.push({
-        assetRoots: [
-          ...staticDir ? [staticDir] : [],
-          path2.join(cwd, "public"),
-          path2.dirname(htmlPath),
-          cwd
-        ],
-        htmlPath
-      });
-    }
-  }
-  return candidates;
-}
-function extractHtmlMetadata({ assetRoots = [], htmlPath }) {
-  if (!htmlPath || !existsSync2(htmlPath)) {
-    return {};
-  }
-  const htmlDir = path2.dirname(htmlPath);
-  const rawHtml = readFileSync2(htmlPath, "utf8");
-  const stripped = rawHtml.replace(/<!--[\s\S]*?-->/g, "");
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(stripped);
-  const title = titleMatch ? cleanHtmlTitle(titleMatch[1]) : void 0;
-  let baseHref;
-  const baseMatch = /<base\b([^>]*)>/i.exec(stripped);
-  if (baseMatch) {
-    baseHref = parseAttributes(baseMatch[1]).href;
-  }
-  let lightBackgroundColor;
-  let darkBackgroundColor;
-  let defaultThemeColor;
-  for (const match of stripped.matchAll(/<meta\b([^>]*)>/gi)) {
-    const attrs = parseAttributes(match[1]);
-    if (attrs.name?.toLowerCase() !== "theme-color") {
-      continue;
-    }
-    const color = normalizeHexColor(attrs.content);
-    if (!color) {
-      continue;
-    }
-    const media = (attrs.media || "").toLowerCase();
-    if (media.includes("prefers-color-scheme") && media.includes("dark")) {
-      darkBackgroundColor = darkBackgroundColor || color;
-    } else if (media.includes("prefers-color-scheme") && media.includes("light")) {
-      lightBackgroundColor = lightBackgroundColor || color;
-    } else if (!media) {
-      defaultThemeColor = defaultThemeColor || color;
-    }
-  }
-  if (defaultThemeColor) {
-    lightBackgroundColor = lightBackgroundColor || defaultThemeColor;
-    darkBackgroundColor = darkBackgroundColor || defaultThemeColor;
-  }
-  const iconCandidates = [];
-  for (const match of stripped.matchAll(/<link\b([^>]*)>/gi)) {
-    const attrs = parseAttributes(match[1]);
-    const rel = (attrs.rel || "").toLowerCase();
-    const relTokens = rel.split(/\s+/).filter(Boolean);
-    const isIconRel = relTokens.includes("icon") || relTokens.includes("apple-touch-icon") || relTokens.includes("apple-touch-icon-precomposed");
-    if (!isIconRel || !attrs.href) {
-      continue;
-    }
-    const resolved = resolveLocalAsset(attrs.href, {
-      assetRoots: [...assetRoots, htmlDir],
-      baseHref,
-      htmlDir
-    });
-    if (!resolved) {
-      continue;
-    }
-    const ext = path2.extname(resolved).toLowerCase();
-    const score = scoreIconCandidate({
-      ext,
-      rel,
-      sizeScore: parseIconSizeScore(attrs.sizes)
-    });
-    if (score >= 0) {
-      iconCandidates.push({ path: resolved, score });
-    }
-  }
-  iconCandidates.sort((a, b) => b.score - a.score);
-  const iconPath = iconCandidates[0]?.path;
-  return {
-    ...darkBackgroundColor ? { darkBackgroundColor } : {},
-    ...iconPath ? { iconPath } : {},
-    ...lightBackgroundColor ? { lightBackgroundColor } : {},
-    ...title ? { title } : {}
-  };
-}
-function discoverProjectMetadata({ cwd, staticDir }) {
-  const candidates = findHtmlCandidates({ cwd, staticDir });
-  const merged = {};
-  for (const candidate of candidates) {
-    const meta = extractHtmlMetadata(candidate);
-    if (!merged.title && meta.title) merged.title = meta.title;
-    if (!merged.iconPath && meta.iconPath) merged.iconPath = meta.iconPath;
-    if (!merged.lightBackgroundColor && meta.lightBackgroundColor) {
-      merged.lightBackgroundColor = meta.lightBackgroundColor;
-    }
-    if (!merged.darkBackgroundColor && meta.darkBackgroundColor) {
-      merged.darkBackgroundColor = meta.darkBackgroundColor;
-    }
-  }
-  return merged;
-}
+// src/engines/tauri/index.mjs
+import { spawn, spawnSync as spawnSync2 } from "node:child_process";
+import {
+  cpSync,
+  existsSync as existsSync3,
+  mkdirSync as mkdirSync3,
+  mkdtempSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync3,
+  rmSync as rmSync3,
+  statSync as statSync2,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import os3 from "node:os";
+import path3 from "node:path";
 
 // src/icons.mjs
 import { spawnSync } from "node:child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync } from "node:fs";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, rmSync as rmSync2, writeFileSync } from "node:fs";
 import os2 from "node:os";
-import path3 from "node:path";
+import path2 from "node:path";
 import zlib from "node:zlib";
 var ICON_CANDIDATES = [
   "icon.png",
@@ -757,23 +510,23 @@ function resizePngBuffer(pngBuffer, targetSize) {
   if (width === targetSize && height === targetSize) {
     return pngBuffer;
   }
-  if (process.platform === "darwin" && existsSync3("/usr/bin/sips")) {
-    const tempDir = path3.join(
+  if (process.platform === "darwin" && existsSync2("/usr/bin/sips")) {
+    const tempDir = path2.join(
       os2.tmpdir(),
       `wdp-sips-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
     );
     mkdirSync2(tempDir, { recursive: true });
     try {
-      const srcPath = path3.join(tempDir, "src.png");
-      const outPath = path3.join(tempDir, "out.png");
+      const srcPath = path2.join(tempDir, "src.png");
+      const outPath = path2.join(tempDir, "out.png");
       writeFileSync(srcPath, pngBuffer);
       const res = spawnSync(
         "/usr/bin/sips",
         ["-z", String(targetSize), String(targetSize), srcPath, "--out", outPath],
         { stdio: "ignore" }
       );
-      if (res.status === 0 && existsSync3(outPath)) {
-        return readFileSync3(outPath);
+      if (res.status === 0 && existsSync2(outPath)) {
+        return readFileSync2(outPath);
       }
     } finally {
       rmSync2(tempDir, { force: true, recursive: true });
@@ -868,22 +621,22 @@ function pngToIcnsBuffer(pngBuffer) {
   return Buffer.concat([fileHeader, body]);
 }
 function rasterizeSvgToPng(svgPath, size = 512) {
-  const tempDir = path3.join(
+  const tempDir = path2.join(
     os2.tmpdir(),
     `wdp-svg-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
   );
   mkdirSync2(tempDir, { recursive: true });
-  const outPng = path3.join(tempDir, "icon.png");
+  const outPng = path2.join(tempDir, "icon.png");
   try {
-    if (process.platform === "darwin" && existsSync3("/usr/bin/qlmanage")) {
+    if (process.platform === "darwin" && existsSync2("/usr/bin/qlmanage")) {
       const res = spawnSync(
         "/usr/bin/qlmanage",
         ["-t", "-s", String(size), "-o", tempDir, svgPath],
         { stdio: "ignore" }
       );
-      const qlOut = path3.join(tempDir, `${path3.basename(svgPath)}.png`);
-      if (res.status === 0 && existsSync3(qlOut)) {
-        return resizePngBuffer(readFileSync3(qlOut), size);
+      const qlOut = path2.join(tempDir, `${path2.basename(svgPath)}.png`);
+      if (res.status === 0 && existsSync2(qlOut)) {
+        return resizePngBuffer(readFileSync2(qlOut), size);
       }
     }
     const candidates = [
@@ -897,18 +650,18 @@ function rasterizeSvgToPng(svgPath, size = 512) {
         shell: process.platform === "win32",
         stdio: "ignore"
       });
-      if (res.status === 0 && existsSync3(outPng)) {
-        return resizePngBuffer(readFileSync3(outPng), size);
+      if (res.status === 0 && existsSync2(outPng)) {
+        return resizePngBuffer(readFileSync2(outPng), size);
       }
     }
-    if (process.platform === "darwin" && existsSync3("/usr/bin/sips")) {
+    if (process.platform === "darwin" && existsSync2("/usr/bin/sips")) {
       const res = spawnSync(
         "/usr/bin/sips",
         ["-s", "format", "png", "-z", String(size), String(size), svgPath, "--out", outPng],
         { stdio: "ignore" }
       );
-      if (res.status === 0 && existsSync3(outPng)) {
-        return readFileSync3(outPng);
+      if (res.status === 0 && existsSync2(outPng)) {
+        return readFileSync2(outPng);
       }
     }
     return null;
@@ -956,8 +709,8 @@ function discoverIconPath(cwd, staticDir) {
   const roots = staticDir ? [cwd, staticDir] : [cwd];
   for (const candidate of ICON_CANDIDATES) {
     for (const root of roots) {
-      const fullPath = path3.join(root, candidate);
-      if (existsSync3(fullPath)) {
+      const fullPath = path2.join(root, candidate);
+      if (existsSync2(fullPath)) {
         return fullPath;
       }
     }
@@ -965,8 +718,8 @@ function discoverIconPath(cwd, staticDir) {
   return void 0;
 }
 function buildIcnsFromPng(pngBuffer, pngFilePath, iconsDir, icnsPath) {
-  if (process.platform === "darwin" && existsSync3("/usr/bin/sips") && existsSync3("/usr/bin/iconutil")) {
-    const iconsetDir = path3.join(iconsDir, "app.iconset");
+  if (process.platform === "darwin" && existsSync2("/usr/bin/sips") && existsSync2("/usr/bin/iconutil")) {
+    const iconsetDir = path2.join(iconsDir, "app.iconset");
     mkdirSync2(iconsetDir, { recursive: true });
     const sizes = [
       [16, "16x16"],
@@ -984,7 +737,7 @@ function buildIcnsFromPng(pngBuffer, pngFilePath, iconsDir, icnsPath) {
     for (const [px, label] of sizes) {
       const res = spawnSync(
         "/usr/bin/sips",
-        ["-z", String(px), String(px), pngFilePath, "--out", path3.join(iconsetDir, `icon_${label}.png`)],
+        ["-z", String(px), String(px), pngFilePath, "--out", path2.join(iconsetDir, `icon_${label}.png`)],
         { stdio: "ignore" }
       );
       if (res.status !== 0) {
@@ -998,7 +751,7 @@ function buildIcnsFromPng(pngBuffer, pngFilePath, iconsDir, icnsPath) {
         ["-c", "icns", iconsetDir, "-o", icnsPath],
         { stdio: "ignore" }
       );
-      if (iconutilRes.status === 0 && existsSync3(icnsPath)) {
+      if (iconutilRes.status === 0 && existsSync2(icnsPath)) {
         return;
       }
     }
@@ -1008,11 +761,11 @@ function buildIcnsFromPng(pngBuffer, pngFilePath, iconsDir, icnsPath) {
 function prepareFromPngBuffer(pngBuffer, iconsDir) {
   const dims = readPngDimensions(pngBuffer);
   const normalizedPng = Math.max(dims.width, dims.height) < 256 || dims.width !== dims.height ? resizePngBuffer(pngBuffer, Math.max(256, Math.min(512, Math.max(dims.width, dims.height)))) : pngBuffer;
-  const linuxPngPath = path3.join(iconsDir, "icon-512.png");
+  const linuxPngPath = path2.join(iconsDir, "icon-512.png");
   writeFileSync(linuxPngPath, normalizedPng);
-  const icoPath = path3.join(iconsDir, "icon.ico");
+  const icoPath = path2.join(iconsDir, "icon.ico");
   writeFileSync(icoPath, pngToIcoBuffer(normalizedPng));
-  const icnsPath = path3.join(iconsDir, "icon.icns");
+  const icnsPath = path2.join(iconsDir, "icon.icns");
   buildIcnsFromPng(normalizedPng, linuxPngPath, iconsDir, icnsPath);
   return {
     linux: linuxPngPath,
@@ -1026,15 +779,15 @@ function preparePlatformIcons({
   iconPath,
   workDir
 }) {
-  const iconsDir = path3.join(workDir, ".icons");
+  const iconsDir = path2.join(workDir, ".icons");
   mkdirSync2(iconsDir, { recursive: true });
   if (!iconPath) {
     return prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
   }
-  if (!existsSync3(iconPath)) {
+  if (!existsSync2(iconPath)) {
     throw new Error(`Icon file not found: ${iconPath}`);
   }
-  const ext = path3.extname(iconPath).toLowerCase();
+  const ext = path2.extname(iconPath).toLowerCase();
   if (ext === ".ico") {
     const fallback = prepareFromPngBuffer(generateDefaultPng(512), iconsDir);
     return { ...fallback, windows: iconPath };
@@ -1060,7 +813,7 @@ function preparePlatformIcons({
       `Unsupported icon format "${ext}". Use .png, .ico, .icns, or .svg.`
     );
   }
-  return prepareFromPngBuffer(readFileSync3(iconPath), iconsDir);
+  return prepareFromPngBuffer(readFileSync2(iconPath), iconsDir);
 }
 
 // src/targets.mjs
@@ -1255,6 +1008,886 @@ function tauriTripleForTarget(target) {
   return triple;
 }
 
+// src/engines/tauri/template.mjs
+function sanitizeCrateName(slug) {
+  let cleaned = String(slug || "desktop_app").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!cleaned || /^[0-9]/.test(cleaned)) {
+    cleaned = `app_${cleaned || "desktop"}`;
+  }
+  return cleaned;
+}
+function hexToRgbaTuple(hex, fallback = [255, 255, 255, 255]) {
+  if (typeof hex !== "string") {
+    return fallback;
+  }
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(clean)) {
+    return fallback;
+  }
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  const a = clean.length === 8 ? Number.parseInt(clean.slice(6, 8), 16) : 255;
+  return [r, g, b, a];
+}
+function colorExpr(rgba) {
+  return `tauri::webview::Color(${rgba[0]}, ${rgba[1]}, ${rgba[2]}, ${rgba[3]})`;
+}
+function createCargoToml({ crateName, description, version }) {
+  return `[package]
+name = ${JSON.stringify(crateName)}
+version = ${JSON.stringify(version)}
+description = ${JSON.stringify(description)}
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+`;
+}
+function createBuildRs() {
+  return `fn main() {
+    tauri_build::build();
+}
+`;
+}
+function createMainRs({
+  backgroundColor,
+  backgroundExplicit = false,
+  darkBackgroundColor = "#0b1220",
+  externalLinks = "browser",
+  fullscreen = false,
+  height = 1080,
+  heightExplicit = false,
+  kiosk = false,
+  lightBackgroundColor = "#ffffff",
+  minHeight = 600,
+  minHeightExplicit = false,
+  minWidth = 800,
+  minWidthExplicit = false,
+  mode = "static",
+  title,
+  url,
+  width = 1920,
+  widthExplicit = false
+}) {
+  const webviewExpr = mode === "url" ? `tauri::WebviewUrl::External(${JSON.stringify(url)}.parse().expect("valid desktop URL"))` : `tauri::WebviewUrl::App("index.html".into())`;
+  const explicitBg = backgroundColor ? hexToRgbaTuple(backgroundColor) : null;
+  const lightBg = hexToRgbaTuple(lightBackgroundColor, [255, 255, 255, 255]);
+  const darkBg = hexToRgbaTuple(darkBackgroundColor, [11, 18, 32, 255]);
+  const initialBgExpr = colorExpr(explicitBg || lightBg);
+  const isFullscreen = Boolean(fullscreen || kiosk);
+  const decorationsCall = kiosk ? `
+                .decorations(false)` : "";
+  const fullscreenCall = isFullscreen ? `
+                .fullscreen(true)` : "";
+  const visibleCall = isFullscreen ? "" : `
+                .visible(false)`;
+  let newWindowBlock = "";
+  if (externalLinks !== "window") {
+    let originCheck;
+    if (mode === "url" && url) {
+      const parsed = new URL(url);
+      const portExpr = parsed.port ? `Some(${Number(parsed.port)})` : "None";
+      const explicitDefaultPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+      originCheck = `let same_origin = target_url.scheme() == ${JSON.stringify(
+        parsed.protocol.replace(":", "")
+      )} && target_url.host_str() == Some(${JSON.stringify(
+        parsed.hostname
+      )}) && (target_url.port() == ${portExpr} || target_url.port_or_known_default() == Some(${Number(
+        explicitDefaultPort
+      )}));`;
+    } else {
+      originCheck = `let same_origin = (target_url.scheme() == "tauri" && target_url.host_str() == Some("localhost")) || ((target_url.scheme() == "http" || target_url.scheme() == "https") && target_url.host_str() == Some("tauri.localhost"));`;
+    }
+    const crossOriginAction = externalLinks === "browser" ? `if target_url.scheme() == "http" || target_url.scheme() == "https" {
+                    open_external_url(target_url.as_str());
+                }
+                tauri::webview::NewWindowResponse::Deny` : `tauri::webview::NewWindowResponse::Deny`;
+    newWindowBlock = `
+                .on_new_window(move |target_url, _features| {
+                    ${originCheck}
+                    if same_origin || target_url.as_str() == "about:blank" {
+                        return tauri::webview::NewWindowResponse::Allow;
+                    }
+                    ${crossOriginAction}
+                })`;
+  }
+  const openExternalHelper = externalLinks === "browser" ? `fn open_external_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn();
+    }
+}
+
+` : "";
+  const themeBackgroundBlock = backgroundExplicit && explicitBg ? "" : `
+            let resolved_bg = match window.theme() {
+                Ok(tauri::Theme::Dark) => ${colorExpr(darkBg)},
+                _ => ${colorExpr(lightBg)},
+            };
+            let _ = window.set_background_color(Some(resolved_bg));`;
+  const targetOuterWExpr = widthExplicit ? `${Number(width)}.0 + frame_w` : `${Number(width)}.0_f64.min(wa_w)`;
+  const targetOuterHExpr = heightExplicit ? `${Number(height)}.0 + frame_h` : `${Number(height)}.0_f64.min(wa_h)`;
+  const finalMinWExpr = minWidthExplicit ? `${Number(minWidth)}.0` : `${Number(minWidth)}.0_f64.min(final_inner_w).min((wa_w - frame_w).max(1.0))`;
+  const finalMinHExpr = minHeightExplicit ? `${Number(minHeight)}.0` : `${Number(minHeight)}.0_f64.min(final_inner_h).min((wa_h - frame_h).max(1.0))`;
+  const resizeAndShowBlock = isFullscreen ? "" : `
+            if let Ok(Some(monitor)) = window.primary_monitor() {
+                let scale = monitor.scale_factor();
+                let wa = monitor.work_area();
+                let wa_w = (wa.size.width as f64 / scale).floor().max(1.0);
+                let wa_h = (wa.size.height as f64 / scale).floor().max(1.0);
+                let wa_x = wa.position.x as f64 / scale;
+                let wa_y = wa.position.y as f64 / scale;
+
+                let frame_w = match (window.outer_size(), window.inner_size()) {
+                    (Ok(outer), Ok(inner)) if outer.width >= inner.width => {
+                        (outer.width - inner.width) as f64 / scale
+                    }
+                    _ => 0.0,
+                };
+                let frame_h = match (window.outer_size(), window.inner_size()) {
+                    (Ok(outer), Ok(inner)) if outer.height >= inner.height => {
+                        (outer.height - inner.height) as f64 / scale
+                    }
+                    _ => 0.0,
+                };
+
+                let target_outer_w = ${targetOuterWExpr};
+                let target_outer_h = ${targetOuterHExpr};
+                let final_inner_w = (target_outer_w - frame_w).max(1.0);
+                let final_inner_h = (target_outer_h - frame_h).max(1.0);
+                let final_min_w = ${finalMinWExpr};
+                let final_min_h = ${finalMinHExpr};
+
+                let _ = window.set_min_size(Some(tauri::LogicalSize::new(final_min_w, final_min_h)));
+                let _ = window.set_size(tauri::LogicalSize::new(final_inner_w, final_inner_h));
+                let pos_x = wa_x + ((wa_w - target_outer_w).max(0.0) / 2.0);
+                let pos_y = wa_y + ((wa_h - target_outer_h).max(0.0) / 2.0);
+                let _ = window.set_position(tauri::LogicalPosition::new(pos_x, pos_y));
+            }
+            let _ = window.show();`;
+  return `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+${openExternalHelper}fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let window = tauri::WebviewWindowBuilder::new(app, "main", ${webviewExpr})
+                .title(${JSON.stringify(title)})
+                .inner_size(${Number(width)}.0, ${Number(height)}.0)
+                .min_inner_size(${Number(minWidth)}.0, ${Number(minHeight)}.0)
+                .background_color(${initialBgExpr})${decorationsCall}${fullscreenCall}${visibleCall}${newWindowBlock}
+                .center()
+                .build()?;${themeBackgroundBlock}${resizeAndShowBlock}
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+`;
+}
+function createTauriConfig({
+  appId,
+  bundleTargets,
+  devUrl,
+  frontendDist,
+  icons,
+  name,
+  version
+}) {
+  const config = {
+    $schema: "https://schema.tauri.app/config/2",
+    app: {
+      windows: []
+    },
+    build: {
+      ...devUrl ? { devUrl } : {},
+      ...frontendDist ? { frontendDist } : {}
+    },
+    bundle: {
+      active: bundleTargets !== "none",
+      icon: icons,
+      ...Array.isArray(bundleTargets) ? { targets: bundleTargets } : {}
+    },
+    identifier: appId,
+    productName: name,
+    version
+  };
+  return `${JSON.stringify(config, null, 2)}
+`;
+}
+
+// src/engines/tauri/index.mjs
+function registerSignalCleanup(onSignal) {
+  const handler = () => onSignal();
+  process.once("SIGINT", handler);
+  process.once("SIGTERM", handler);
+  return () => {
+    process.off("SIGINT", handler);
+    process.off("SIGTERM", handler);
+  };
+}
+async function withDirectoryLock(lockDir, fn) {
+  const maxAttempts = 600;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      mkdirSync3(lockDir);
+      break;
+    } catch (error) {
+      if (error?.code !== "EEXIST") {
+        throw error;
+      }
+      try {
+        const ageMs = Date.now() - statSync2(lockDir).mtimeMs;
+        if (ageMs > 30 * 60 * 1e3) {
+          rmSync3(lockDir, { force: true, recursive: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (attempt === maxAttempts - 1) {
+        throw new Error(`Timed out waiting for Tauri build cache lock: ${lockDir}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync3(lockDir, { force: true, recursive: true });
+  }
+}
+function resolveTauriCli(cwd, probeCommand = spawnSync2) {
+  const binName = process.platform === "win32" ? "tauri.cmd" : "tauri";
+  let current = path3.resolve(cwd);
+  while (true) {
+    const candidate = path3.join(current, "node_modules", ".bin", binName);
+    if (existsSync3(candidate)) {
+      return { argsPrefix: [], command: candidate };
+    }
+    const parent = path3.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  const globalTauri = probeCommand("tauri", ["--version"], {
+    encoding: "utf8",
+    shell: process.platform === "win32",
+    stdio: "ignore"
+  });
+  if (globalTauri.status === 0) {
+    return { argsPrefix: [], command: "tauri" };
+  }
+  const cargoTauri = probeCommand("cargo", ["tauri", "--version"], {
+    encoding: "utf8",
+    stdio: "ignore"
+  });
+  if (cargoTauri.status === 0) {
+    return { argsPrefix: ["tauri"], command: "cargo" };
+  }
+  return void 0;
+}
+function hasCargoToolchain(probeCommand = spawnSync2) {
+  const res = probeCommand("cargo", ["--version"], { stdio: "ignore" });
+  return res.status === 0;
+}
+function writeTauriIcons(config, workDir) {
+  const iconsDir = path3.join(workDir, "src-tauri", "icons");
+  mkdirSync3(iconsDir, { recursive: true });
+  const png32Path = path3.join(iconsDir, "32x32.png");
+  const png128Path = path3.join(iconsDir, "128x128.png");
+  const png256Path = path3.join(iconsDir, "128x128@2x.png");
+  const icoPath = path3.join(iconsDir, "icon.ico");
+  const icnsPath = path3.join(iconsDir, "icon.icns");
+  const defaultPng = generateDefaultPng(512);
+  writeFileSync2(png32Path, resizePngBuffer(defaultPng, 32));
+  writeFileSync2(png128Path, resizePngBuffer(defaultPng, 128));
+  writeFileSync2(png256Path, resizePngBuffer(defaultPng, 256));
+  writeFileSync2(icoPath, pngToIcoBuffer(defaultPng));
+  writeFileSync2(icnsPath, pngToIcnsBuffer(defaultPng));
+  if (config.iconPath) {
+    const prepared = preparePlatformIcons({
+      iconExplicit: config.iconExplicit,
+      iconPath: config.iconPath,
+      workDir
+    });
+    if (prepared.svgRasterizeFailed) {
+      throw new Error(
+        `Cannot rasterize SVG icon "${config.iconPath}" on this host for Tauri. Install rsvg-convert / ImageMagick / Inkscape, or provide a .png icon.`
+      );
+    }
+    if (prepared.png) {
+      const raw = readFileSync3(prepared.png);
+      writeFileSync2(png32Path, resizePngBuffer(raw, 32));
+      writeFileSync2(png128Path, resizePngBuffer(raw, 128));
+      writeFileSync2(png256Path, resizePngBuffer(raw, 256));
+    }
+    if (prepared.windows) {
+      cpSync(prepared.windows, icoPath);
+    }
+    if (prepared.macos) {
+      cpSync(prepared.macos, icnsPath);
+    }
+  }
+  return [
+    "icons/32x32.png",
+    "icons/128x128.png",
+    "icons/128x128@2x.png",
+    "icons/icon.icns",
+    "icons/icon.ico"
+  ];
+}
+function writeTauriWorkspace({ config, devUrl, mode, target, url, workDir }) {
+  const tauriDir = path3.join(workDir, "src-tauri");
+  const srcDir = path3.join(tauriDir, "src");
+  mkdirSync3(srcDir, { recursive: true });
+  let frontendDist;
+  if (mode === "static") {
+    if (!config.staticDir || !existsSync3(path3.join(config.staticDir, "index.html"))) {
+      throw new Error(
+        `Static directory is missing index.html: ${config.staticDir}`
+      );
+    }
+    const frontendDir = path3.join(workDir, "frontend");
+    cpSync(config.staticDir, frontendDir, {
+      dereference: true,
+      recursive: true
+    });
+    frontendDist = "../frontend";
+  } else {
+    const emptyFrontend = path3.join(workDir, "frontend");
+    mkdirSync3(emptyFrontend, { recursive: true });
+    writeFileSync2(
+      path3.join(emptyFrontend, "index.html"),
+      "<!doctype html><title>App</title>"
+    );
+    frontendDist = "../frontend";
+  }
+  const icons = writeTauriIcons(config, workDir);
+  const crateName = sanitizeCrateName(config.slug);
+  writeFileSync2(
+    path3.join(tauriDir, "Cargo.toml"),
+    createCargoToml({
+      crateName,
+      description: config.description,
+      version: config.version
+    })
+  );
+  writeFileSync2(path3.join(tauriDir, "build.rs"), createBuildRs());
+  writeFileSync2(
+    path3.join(srcDir, "main.rs"),
+    createMainRs({
+      backgroundColor: config.window.backgroundColor,
+      backgroundExplicit: config.window.backgroundExplicit,
+      darkBackgroundColor: config.window.darkBackgroundColor,
+      externalLinks: config.externalLinks,
+      fullscreen: config.fullscreen,
+      height: config.window.height,
+      heightExplicit: config.window.heightExplicit,
+      kiosk: config.kiosk,
+      lightBackgroundColor: config.window.lightBackgroundColor,
+      minHeight: config.window.minHeight,
+      minHeightExplicit: config.window.minHeightExplicit,
+      minWidth: config.window.minWidth,
+      minWidthExplicit: config.window.minWidthExplicit,
+      mode,
+      title: config.title,
+      url,
+      width: config.window.width,
+      widthExplicit: config.window.widthExplicit
+    })
+  );
+  writeFileSync2(
+    path3.join(tauriDir, "tauri.conf.json"),
+    createTauriConfig({
+      appId: config.appId,
+      bundleTargets: target && target.format !== "dir" ? [target.format] : "none",
+      devUrl,
+      frontendDist,
+      icons,
+      name: config.name,
+      version: config.version
+    })
+  );
+  return { crateName, tauriDir };
+}
+function collectBundleOutputs({ bundleDir, crateName, outDir, target, targetReleaseDir }) {
+  const results = [];
+  if (target.format === "dir") {
+    const binName = target.os === "windows" ? `${crateName}.exe` : crateName;
+    const binPath = path3.join(targetReleaseDir, binName);
+    if (!existsSync3(binPath)) {
+      throw new Error(`Expected Tauri binary not found: ${binPath}`);
+    }
+    const dest = path3.join(outDir, `${target.id}-${binName}`);
+    cpSync(binPath, dest);
+    results.push(dest);
+    return results;
+  }
+  const formatDirMap = {
+    app: "macos",
+    appimage: "appimage",
+    deb: "deb",
+    dmg: "dmg",
+    msi: "msi",
+    nsis: "nsis",
+    rpm: "rpm"
+  };
+  const sub = formatDirMap[target.format];
+  const candidateDir = path3.join(bundleDir, sub);
+  if (!existsSync3(candidateDir)) {
+    throw new Error(`Expected Tauri bundle directory missing: ${candidateDir}`);
+  }
+  for (const entry of readdirSync2(candidateDir, { withFileTypes: true })) {
+    if (entry.name.startsWith("bundle_") || entry.name.startsWith(".")) {
+      continue;
+    }
+    const src = path3.join(candidateDir, entry.name);
+    const dest = path3.join(outDir, entry.name);
+    rmSync3(dest, { force: true, recursive: true });
+    cpSync(src, dest, { recursive: true });
+    results.push(dest);
+  }
+  return results;
+}
+async function buildTauri(config, deps = {}) {
+  const probe = deps.spawnSync || spawnSync2;
+  if (!hasCargoToolchain(probe)) {
+    throw new Error(
+      "Tauri engine requires Rust & Cargo. Install rustup (https://rustup.rs) and retry."
+    );
+  }
+  const cli = deps.tauriCli || resolveTauriCli(config.cwd, probe);
+  if (!cli) {
+    throw new Error(
+      'Tauri CLI not found. Install "@tauri-apps/cli" in devDependencies or run "cargo install tauri-cli".'
+    );
+  }
+  const workDir = mkdtempSync(path3.join(os3.tmpdir(), "wdp-tauri-"));
+  const targetCacheDir = getTauriTargetDir();
+  const lockDir = path3.join(targetCacheDir, ".wdp-build.lock");
+  let ownsLock = false;
+  const detachSignals = registerSignalCleanup(() => {
+    if (ownsLock) {
+      rmSync3(lockDir, { force: true, recursive: true });
+    }
+    rmSync3(workDir, { force: true, recursive: true });
+    process.exit(130);
+  });
+  try {
+    mkdirSync3(config.outDir, { recursive: true });
+    mkdirSync3(targetCacheDir, { recursive: true });
+    const artifacts = [];
+    await withDirectoryLock(lockDir, async () => {
+      ownsLock = true;
+      try {
+        for (const target of config.targets) {
+          assertTargetBuildSupport({
+            engine: "tauri",
+            format: target.format,
+            hostPlatform: deps.hostPlatform || process.platform,
+            target
+          });
+          const { crateName, tauriDir } = writeTauriWorkspace({
+            config,
+            mode: config.sourceMode,
+            target,
+            url: config.url,
+            workDir
+          });
+          const triple = tauriTripleForTarget(target);
+          const targetReleaseDir = path3.join(targetCacheDir, triple, "release");
+          const bundleDir = path3.join(targetReleaseDir, "bundle");
+          if (target.format !== "dir") {
+            rmSync3(bundleDir, { force: true, recursive: true });
+          }
+          const args = [
+            ...cli.argsPrefix,
+            "build",
+            "--ci",
+            "--target",
+            triple,
+            ...target.format === "dir" ? ["--no-bundle"] : ["--bundles", target.format]
+          ];
+          try {
+            const run = deps.runSync || spawnSync2;
+            const res = run(cli.command, args, {
+              cwd: tauriDir,
+              env: {
+                ...process.env,
+                CARGO_TARGET_DIR: targetCacheDir
+              },
+              shell: process.platform === "win32",
+              stdio: "inherit"
+            });
+            if (res.error) {
+              throw res.error;
+            }
+            if (res.status !== 0) {
+              throw new Error(`Tauri build failed with exit code ${res.status}`);
+            }
+            artifacts.push(
+              ...collectBundleOutputs({
+                bundleDir,
+                crateName,
+                outDir: config.outDir,
+                target,
+                targetReleaseDir
+              })
+            );
+          } finally {
+            if (target.format !== "dir") {
+              rmSync3(bundleDir, { force: true, recursive: true });
+            }
+          }
+        }
+      } finally {
+        ownsLock = false;
+      }
+    });
+    return artifacts;
+  } finally {
+    detachSignals();
+    rmSync3(workDir, { force: true, recursive: true });
+  }
+}
+async function devTauri(config, { devUrl, spawnProcess = spawn, spawnSyncFn = spawnSync2 } = {}) {
+  if (!hasCargoToolchain(spawnSyncFn)) {
+    throw new Error(
+      "Tauri engine requires Rust & Cargo. Install rustup (https://rustup.rs) and retry."
+    );
+  }
+  const cli = resolveTauriCli(config.cwd, spawnSyncFn);
+  if (!cli) {
+    throw new Error(
+      'Tauri CLI not found. Install "@tauri-apps/cli" in devDependencies or run "cargo install tauri-cli".'
+    );
+  }
+  const workDir = mkdtempSync(path3.join(os3.tmpdir(), "wdp-tauri-dev-"));
+  let activeChild = null;
+  const detachSignals = registerSignalCleanup(() => {
+    if (activeChild && activeChild.exitCode === null) {
+      activeChild.kill("SIGTERM");
+    } else {
+      rmSync3(workDir, { force: true, recursive: true });
+      process.exit(130);
+    }
+  });
+  try {
+    const mode = devUrl ? "url" : config.sourceMode;
+    const { tauriDir } = writeTauriWorkspace({
+      config,
+      devUrl,
+      mode,
+      url: devUrl || config.url,
+      workDir
+    });
+    const targetCacheDir = getTauriTargetDir();
+    mkdirSync3(targetCacheDir, { recursive: true });
+    await new Promise((resolve, reject) => {
+      const child = spawnProcess(cli.command, [...cli.argsPrefix, "dev"], {
+        cwd: tauriDir,
+        env: {
+          ...process.env,
+          CARGO_TARGET_DIR: targetCacheDir
+        },
+        shell: process.platform === "win32",
+        stdio: "inherit"
+      });
+      activeChild = child;
+      child.once("error", reject);
+      child.once("exit", (code, signal) => {
+        if (code === 0 || signal === "SIGINT" || signal === "SIGTERM") {
+          resolve();
+        } else {
+          reject(new Error(`Tauri dev exited with ${signal || code}`));
+        }
+      });
+    });
+  } finally {
+    detachSignals();
+    rmSync3(workDir, { force: true, recursive: true });
+  }
+}
+
+// src/config.mjs
+import path5 from "node:path";
+
+// src/html-meta.mjs
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import path4 from "node:path";
+var BOILERPLATE_TITLES = /* @__PURE__ */ new Set([
+  "app",
+  "create next app",
+  "document",
+  "index",
+  "loading",
+  "loading...",
+  "next.js",
+  "react app",
+  "untitled",
+  "vite + react",
+  "vite + react + ts",
+  "vite + vue",
+  "vite + vue + ts",
+  "vite app",
+  "web app",
+  "welcome"
+]);
+function decodeHtmlEntities(text) {
+  return text.replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec))).replace(
+    /&#x([0-9a-fA-F]+);/g,
+    (_m, hex) => String.fromCodePoint(Number.parseInt(hex, 16))
+  ).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+}
+function parseAttributes(tagContent) {
+  const attrs = {};
+  const attrRegex = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  for (const match of tagContent.matchAll(attrRegex)) {
+    const key = match[1].toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? "";
+    attrs[key] = decodeHtmlEntities(val).trim();
+  }
+  return attrs;
+}
+function normalizeHexColor(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const raw = value.trim();
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{4}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}${raw[4]}${raw[4]}`.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(raw)) {
+    return raw.toLowerCase();
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:1|0?\.\d+|0))?\s*\)$/i.exec(
+    raw
+  );
+  if (rgbMatch) {
+    const channels = [rgbMatch[1], rgbMatch[2], rgbMatch[3]].map((n) => Number(n));
+    if (channels.every((c) => c >= 0 && c <= 255)) {
+      return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  return null;
+}
+function cleanHtmlTitle(rawTitle) {
+  if (typeof rawTitle !== "string") {
+    return void 0;
+  }
+  const normalized = decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return void 0;
+  }
+  if (BOILERPLATE_TITLES.has(normalized.toLowerCase()) || normalized.includes("{{") || normalized.includes("${") || /%[A-Z0-9_]+%/.test(normalized)) {
+    return void 0;
+  }
+  return normalized;
+}
+function parseIconSizeScore(sizesValue) {
+  if (!sizesValue || typeof sizesValue !== "string") {
+    return 0;
+  }
+  if (sizesValue.toLowerCase() === "any") {
+    return 512;
+  }
+  let max = 0;
+  for (const token of sizesValue.split(/\s+/)) {
+    const match = /^(\d+)x(\d+)$/i.exec(token.trim());
+    if (match) {
+      max = Math.max(max, Number(match[1]), Number(match[2]));
+    }
+  }
+  return max;
+}
+function resolveLocalAsset(href, { baseHref, htmlDir, assetRoots }) {
+  if (!href || /^(?:https?:|data:|javascript:|blob:|\/\/)/i.test(href)) {
+    return void 0;
+  }
+  const cleanHref = href.split(/[?#]/, 1)[0].trim();
+  if (!cleanHref) {
+    return void 0;
+  }
+  let effectivePath = cleanHref;
+  if (baseHref && !cleanHref.startsWith("/") && !/^(?:https?:|\/\/)/i.test(baseHref)) {
+    const cleanBase = baseHref.split(/[?#]/, 1)[0].trim();
+    if (cleanBase.startsWith("/")) {
+      effectivePath = path4.posix.join(cleanBase, cleanHref);
+    } else if (cleanBase) {
+      effectivePath = path4.posix.join(cleanBase, cleanHref);
+    }
+  }
+  const candidates = [];
+  if (effectivePath.startsWith("/")) {
+    const trimmed = effectivePath.replace(/^\/+/, "");
+    for (const root of assetRoots) {
+      if (root) {
+        candidates.push(path4.join(root, trimmed));
+      }
+    }
+  } else {
+    candidates.push(path4.resolve(htmlDir, effectivePath));
+    for (const root of assetRoots) {
+      if (root) {
+        candidates.push(path4.resolve(root, effectivePath));
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    if (existsSync4(candidate)) {
+      return candidate;
+    }
+  }
+  return void 0;
+}
+function scoreIconCandidate({ ext, rel, sizeScore }) {
+  let score = sizeScore;
+  if (ext === ".png") score += 400;
+  else if (ext === ".svg") score += 280;
+  else if (ext === ".icns" || ext === ".ico") score += 200;
+  else return -1;
+  if (rel.includes("apple-touch-icon")) {
+    score += 40;
+  }
+  return score;
+}
+function findHtmlCandidates({ cwd, staticDir }) {
+  const candidates = [];
+  if (staticDir) {
+    const staticHtml = path4.join(staticDir, "index.html");
+    if (existsSync4(staticHtml)) {
+      candidates.push({
+        assetRoots: [staticDir, path4.join(cwd, "public"), cwd],
+        htmlPath: staticHtml
+      });
+    }
+  }
+  for (const rel of ["index.html", "src/index.html", "public/index.html"]) {
+    const htmlPath = path4.join(cwd, rel);
+    if (existsSync4(htmlPath)) {
+      candidates.push({
+        assetRoots: [
+          ...staticDir ? [staticDir] : [],
+          path4.join(cwd, "public"),
+          path4.dirname(htmlPath),
+          cwd
+        ],
+        htmlPath
+      });
+    }
+  }
+  return candidates;
+}
+function extractHtmlMetadata({ assetRoots = [], htmlPath }) {
+  if (!htmlPath || !existsSync4(htmlPath)) {
+    return {};
+  }
+  const htmlDir = path4.dirname(htmlPath);
+  const rawHtml = readFileSync4(htmlPath, "utf8");
+  const stripped = rawHtml.replace(/<!--[\s\S]*?-->/g, "");
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(stripped);
+  const title = titleMatch ? cleanHtmlTitle(titleMatch[1]) : void 0;
+  let baseHref;
+  const baseMatch = /<base\b([^>]*)>/i.exec(stripped);
+  if (baseMatch) {
+    baseHref = parseAttributes(baseMatch[1]).href;
+  }
+  let lightBackgroundColor;
+  let darkBackgroundColor;
+  let defaultThemeColor;
+  for (const match of stripped.matchAll(/<meta\b([^>]*)>/gi)) {
+    const attrs = parseAttributes(match[1]);
+    if (attrs.name?.toLowerCase() !== "theme-color") {
+      continue;
+    }
+    const color = normalizeHexColor(attrs.content);
+    if (!color) {
+      continue;
+    }
+    const media = (attrs.media || "").toLowerCase();
+    if (media.includes("prefers-color-scheme") && media.includes("dark")) {
+      darkBackgroundColor = darkBackgroundColor || color;
+    } else if (media.includes("prefers-color-scheme") && media.includes("light")) {
+      lightBackgroundColor = lightBackgroundColor || color;
+    } else if (!media) {
+      defaultThemeColor = defaultThemeColor || color;
+    }
+  }
+  if (defaultThemeColor) {
+    lightBackgroundColor = lightBackgroundColor || defaultThemeColor;
+    darkBackgroundColor = darkBackgroundColor || defaultThemeColor;
+  }
+  const iconCandidates = [];
+  for (const match of stripped.matchAll(/<link\b([^>]*)>/gi)) {
+    const attrs = parseAttributes(match[1]);
+    const rel = (attrs.rel || "").toLowerCase();
+    const relTokens = rel.split(/\s+/).filter(Boolean);
+    const isIconRel = relTokens.includes("icon") || relTokens.includes("apple-touch-icon") || relTokens.includes("apple-touch-icon-precomposed");
+    if (!isIconRel || !attrs.href) {
+      continue;
+    }
+    const resolved = resolveLocalAsset(attrs.href, {
+      assetRoots: [...assetRoots, htmlDir],
+      baseHref,
+      htmlDir
+    });
+    if (!resolved) {
+      continue;
+    }
+    const ext = path4.extname(resolved).toLowerCase();
+    const score = scoreIconCandidate({
+      ext,
+      rel,
+      sizeScore: parseIconSizeScore(attrs.sizes)
+    });
+    if (score >= 0) {
+      iconCandidates.push({ path: resolved, score });
+    }
+  }
+  iconCandidates.sort((a, b) => b.score - a.score);
+  const iconPath = iconCandidates[0]?.path;
+  return {
+    ...darkBackgroundColor ? { darkBackgroundColor } : {},
+    ...iconPath ? { iconPath } : {},
+    ...lightBackgroundColor ? { lightBackgroundColor } : {},
+    ...title ? { title } : {}
+  };
+}
+function discoverProjectMetadata({ cwd, staticDir }) {
+  const candidates = findHtmlCandidates({ cwd, staticDir });
+  const merged = {};
+  for (const candidate of candidates) {
+    const meta = extractHtmlMetadata(candidate);
+    if (!merged.title && meta.title) merged.title = meta.title;
+    if (!merged.iconPath && meta.iconPath) merged.iconPath = meta.iconPath;
+    if (!merged.lightBackgroundColor && meta.lightBackgroundColor) {
+      merged.lightBackgroundColor = meta.lightBackgroundColor;
+    }
+    if (!merged.darkBackgroundColor && meta.darkBackgroundColor) {
+      merged.darkBackgroundColor = meta.darkBackgroundColor;
+    }
+  }
+  return merged;
+}
+
 // src/config.mjs
 var DEFAULT_ELECTRON_VERSION = "45.7.0";
 var DEFAULT_WINDOW_WIDTH = 1920;
@@ -1275,17 +1908,6 @@ var VALID_ENGINES = /* @__PURE__ */ new Set(["electron", "tauri"]);
 var VALID_GPU_MODES = /* @__PURE__ */ new Set(["auto", "hardware", "swiftshader", "disable"]);
 var VALID_EXTERNAL_LINKS = /* @__PURE__ */ new Set(["browser", "window", "ignore"]);
 var VALID_MODES = /* @__PURE__ */ new Set(["auto", "url", "static"]);
-function commandAvailable(command, args = []) {
-  const result = spawnSync2(command, args, {
-    stdio: "ignore",
-    windowsHide: true
-  });
-  return result.status === 0;
-}
-function isTauriAvailable(platform = process.platform) {
-  const tauriCommand = platform === "win32" ? "tauri.cmd" : "tauri";
-  return commandAvailable("cargo", ["--version"]) && (commandAvailable(tauriCommand, ["--version"]) || commandAvailable("cargo", ["tauri", "--version"]));
-}
 var VALUE_OPTIONS = /* @__PURE__ */ new Map([
   ["--engine", "engine"],
   ["--target", "target"],
@@ -1492,7 +2114,7 @@ function sanitizeSlug(name) {
 }
 function readJsonFile(filePath, label) {
   try {
-    return JSON.parse(readFileSync4(filePath, "utf8"));
+    return JSON.parse(readFileSync5(filePath, "utf8"));
   } catch (error) {
     throw new Error(`Invalid ${label} at ${filePath}: ${error.message}`);
   }
@@ -1556,10 +2178,10 @@ function resolveElectronVersion({ cwd, explicitVersion, projectPkg }) {
   if (explicitVersion) {
     return String(explicitVersion);
   }
-  const installedPkg = path4.join(cwd, "node_modules", "electron", "package.json");
-  if (existsSync4(installedPkg)) {
+  const installedPkg = path5.join(cwd, "node_modules", "electron", "package.json");
+  if (existsSync5(installedPkg)) {
     try {
-      const version = JSON.parse(readFileSync4(installedPkg, "utf8")).version;
+      const version = JSON.parse(readFileSync5(installedPkg, "utf8")).version;
       if (typeof version === "string" && version.length > 0) {
         return version;
       }
@@ -1574,7 +2196,7 @@ function resolveElectronVersion({ cwd, explicitVersion, projectPkg }) {
 }
 function detectDefaultStaticDir(cwd) {
   for (const candidate of STATIC_DIR_CANDIDATES) {
-    if (existsSync4(path4.join(cwd, candidate, "index.html"))) {
+    if (existsSync5(path5.join(cwd, candidate, "index.html"))) {
       return candidate;
     }
   }
@@ -1598,8 +2220,8 @@ function applyHtmlMetadata(config, { staticDir } = {}) {
   }
   if (!next.iconExplicit) {
     const fileIcon = discoverIconPath(next.cwd, targetStaticDir);
-    const metaExt = meta.iconPath ? path4.extname(meta.iconPath).toLowerCase() : "";
-    const fileExt = fileIcon ? path4.extname(fileIcon).toLowerCase() : "";
+    const metaExt = meta.iconPath ? path5.extname(meta.iconPath).toLowerCase() : "";
+    const fileExt = fileIcon ? path5.extname(fileIcon).toLowerCase() : "";
     if (fileIcon && (!meta.iconPath || (metaExt === ".ico" || metaExt === ".icns") && (fileExt === ".png" || fileExt === ".svg"))) {
       next.iconPath = fileIcon;
     } else {
@@ -1615,6 +2237,7 @@ function applyHtmlMetadata(config, { staticDir } = {}) {
 function resolveDesktopConfig({
   argv = [],
   cwd,
+  tauriReady = () => hasCargoToolchain() && resolveTauriCli(cwd),
   hostArch = process.arch,
   hostPlatform = process.platform
 }) {
@@ -1626,15 +2249,15 @@ function resolveDesktopConfig({
       versionFlag: Boolean(flags.versionFlag)
     };
   }
-  const pkgPath = path4.join(cwd, "package.json");
-  const projectPkg = existsSync4(pkgPath) ? readJsonFile(pkgPath, "package.json") : {};
+  const pkgPath = path5.join(cwd, "package.json");
+  const projectPkg = existsSync5(pkgPath) ? readJsonFile(pkgPath, "package.json") : {};
   let desktopCfg = normalizeDesktopLayer(
     projectPkg.desktop,
     'package.json "desktop"'
   );
   if (flags.configPath) {
-    const resolvedCfgPath = path4.resolve(cwd, flags.configPath);
-    if (!existsSync4(resolvedCfgPath)) {
+    const resolvedCfgPath = path5.resolve(cwd, flags.configPath);
+    if (!existsSync5(resolvedCfgPath)) {
       throw new Error(`Config file not found: ${resolvedCfgPath}`);
     }
     const externalCfg = normalizeDesktopLayer(
@@ -1645,7 +2268,7 @@ function resolveDesktopConfig({
   }
   const requestedEngine = flags.engine ?? desktopCfg.engine;
   const engine = String(
-    requestedEngine ?? (isTauriAvailable(hostPlatform) ? "tauri" : "electron")
+    requestedEngine ?? (tauriReady() ? "tauri" : "electron")
   ).toLowerCase();
   if (!VALID_ENGINES.has(engine)) {
     throw new Error(`Invalid engine "${engine}". Expected "electron" or "tauri".`);
@@ -1757,7 +2380,7 @@ function resolveDesktopConfig({
       }
     } else {
       const detected = detectDefaultStaticDir(cwd);
-      const hasStaticOutput = existsSync4(path4.join(cwd, detected, "index.html"));
+      const hasStaticOutput = existsSync5(path5.join(cwd, detected, "index.html"));
       if (!hasBuildScript && !hasStaticOutput) {
         throw new Error(
           'Could not infer source. Pass a URL or static directory (e.g. "web-desktop https://example.com" or "web-desktop --static-dir ./dist"), or configure "desktop" in package.json.'
@@ -1888,15 +2511,15 @@ function resolveDesktopConfig({
   const outDirRaw = String(
     flags.outDir ?? desktopCfg.outDir ?? "desktop-release"
   );
-  const outDir = path4.resolve(cwd, outDirRaw);
-  if (outDir === cwd || outDir === path4.parse(outDir).root) {
+  const outDir = path5.resolve(cwd, outDirRaw);
+  if (outDir === cwd || outDir === path5.parse(outDir).root) {
     throw new Error(
       `outDir must point to a dedicated output folder, not project root or filesystem root: ${outDirRaw}`
     );
   }
   const rawIcon = flags.icon ?? desktopCfg.icon;
   const iconExplicit = Boolean(rawIcon);
-  const iconPath = rawIcon ? path4.resolve(cwd, rawIcon) : void 0;
+  const iconPath = rawIcon ? path5.resolve(cwd, rawIcon) : void 0;
   const titleExplicit = Boolean(flags.title ?? desktopCfg.window.title);
   const title = String(flags.title ?? desktopCfg.window.title ?? name);
   const baseConfig = {
@@ -1939,7 +2562,7 @@ function resolveDesktopConfig({
     slug,
     sourceMode,
     spa: Boolean(spa),
-    staticDir: staticDir ? path4.resolve(cwd, staticDir) : void 0,
+    staticDir: staticDir ? path5.resolve(cwd, staticDir) : void 0,
     staticDirExplicit,
     targets: resolvedTargets,
     title,
@@ -1965,19 +2588,19 @@ function resolveDesktopConfig({
 }
 
 // src/engines/electron/index.mjs
-import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import { spawn as spawn2, spawnSync as spawnSync3 } from "node:child_process";
 import {
-  cpSync,
-  existsSync as existsSync5,
-  mkdirSync as mkdirSync3,
-  mkdtempSync,
-  readdirSync as readdirSync2,
-  rmSync as rmSync3,
-  statSync as statSync2,
-  writeFileSync as writeFileSync2
+  cpSync as cpSync2,
+  existsSync as existsSync6,
+  mkdirSync as mkdirSync4,
+  mkdtempSync as mkdtempSync2,
+  readdirSync as readdirSync3,
+  rmSync as rmSync4,
+  statSync as statSync3,
+  writeFileSync as writeFileSync3
 } from "node:fs";
-import os3 from "node:os";
-import path5 from "node:path";
+import os4 from "node:os";
+import path6 from "node:path";
 
 // src/engines/electron/main-template.mjs
 function deterministicPort(appId) {
@@ -2434,9 +3057,9 @@ app.on("window-all-closed", () => {
 // src/engines/electron/index.mjs
 var IGNORED_ARTIFACT_SUFFIXES = [".blockmap", ".yml", ".yaml"];
 function createWorkDir(prefix) {
-  return mkdtempSync(path5.join(os3.tmpdir(), prefix));
+  return mkdtempSync2(path6.join(os4.tmpdir(), prefix));
 }
-function registerSignalCleanup(onSignal) {
+function registerSignalCleanup2(onSignal) {
   const handler = () => onSignal();
   process.once("SIGINT", handler);
   process.once("SIGTERM", handler);
@@ -2454,12 +3077,12 @@ function shouldDisableLinuxSandbox({
   if (config.linux?.noSandbox || environment.DESKTOP_NO_SANDBOX === "1" || environment.ELECTRON_DISABLE_SANDBOX === "1" || typeof process.getuid === "function" && process.getuid() === 0) {
     return true;
   }
-  const sandboxHelper = path5.join(path5.dirname(electronBin), "chrome-sandbox");
-  if (!existsSync5(sandboxHelper)) {
+  const sandboxHelper = path6.join(path6.dirname(electronBin), "chrome-sandbox");
+  if (!existsSync6(sandboxHelper)) {
     return false;
   }
   try {
-    const stat = statSync2(sandboxHelper);
+    const stat = statSync3(sandboxHelper);
     const hasSuidRoot = stat.uid === 0 && (stat.mode & 2048) !== 0;
     if (hasSuidRoot) {
       return false;
@@ -2472,25 +3095,25 @@ function shouldDisableLinuxSandbox({
 }
 function writeElectronStagingProject({ config, mode, url, workDir }) {
   if (mode === "static") {
-    if (!config.staticDir || !existsSync5(path5.join(config.staticDir, "index.html"))) {
+    if (!config.staticDir || !existsSync6(path6.join(config.staticDir, "index.html"))) {
       throw new Error(
         `Static directory is missing index.html: ${config.staticDir}`
       );
     }
-    const resolvedStatic = path5.resolve(config.staticDir);
-    const resolvedCwd = path5.resolve(config.cwd);
-    const resolvedOut = path5.resolve(config.outDir);
+    const resolvedStatic = path6.resolve(config.staticDir);
+    const resolvedCwd = path6.resolve(config.cwd);
+    const resolvedOut = path6.resolve(config.outDir);
     const isCwdStatic = resolvedStatic === resolvedCwd;
-    cpSync(config.staticDir, path5.join(workDir, "web-dist"), {
+    cpSync2(config.staticDir, path6.join(workDir, "web-dist"), {
       dereference: true,
       filter(src) {
-        const resolvedSrc = path5.resolve(src);
-        if (resolvedSrc === resolvedOut || resolvedSrc.startsWith(`${resolvedOut}${path5.sep}`)) {
+        const resolvedSrc = path6.resolve(src);
+        if (resolvedSrc === resolvedOut || resolvedSrc.startsWith(`${resolvedOut}${path6.sep}`)) {
           return false;
         }
         if (isCwdStatic) {
-          const rel = path5.relative(resolvedStatic, resolvedSrc);
-          const first = rel.split(path5.sep)[0];
+          const rel = path6.relative(resolvedStatic, resolvedSrc);
+          const first = rel.split(path6.sep)[0];
           if (first === ".git" || first === "node_modules") {
             return false;
           }
@@ -2500,8 +3123,8 @@ function writeElectronStagingProject({ config, mode, url, workDir }) {
       recursive: true
     });
   }
-  writeFileSync2(
-    path5.join(workDir, "package.json"),
+  writeFileSync3(
+    path6.join(workDir, "package.json"),
     `${JSON.stringify(
       {
         author: config.author || "Desktop App",
@@ -2517,8 +3140,8 @@ function writeElectronStagingProject({ config, mode, url, workDir }) {
     )}
 `
   );
-  writeFileSync2(
-    path5.join(workDir, "main.cjs"),
+  writeFileSync3(
+    path6.join(workDir, "main.cjs"),
     createElectronMainScript({
       ...config,
       mode,
@@ -2529,7 +3152,7 @@ function writeElectronStagingProject({ config, mode, url, workDir }) {
 function collectDeliverableFiles(targetOutDir, producedPaths) {
   const files = [];
   for (const filePath of producedPaths) {
-    if (!existsSync5(filePath)) {
+    if (!existsSync6(filePath)) {
       continue;
     }
     const lower = filePath.toLowerCase();
@@ -2541,10 +3164,10 @@ function collectDeliverableFiles(targetOutDir, producedPaths) {
   if (files.length > 0) {
     return files;
   }
-  if (!existsSync5(targetOutDir)) {
+  if (!existsSync6(targetOutDir)) {
     return [];
   }
-  for (const entry of readdirSync2(targetOutDir, { withFileTypes: true })) {
+  for (const entry of readdirSync3(targetOutDir, { withFileTypes: true })) {
     if (!entry.isFile()) {
       continue;
     }
@@ -2552,17 +3175,17 @@ function collectDeliverableFiles(targetOutDir, producedPaths) {
     if (IGNORED_ARTIFACT_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
       continue;
     }
-    files.push(path5.join(targetOutDir, entry.name));
+    files.push(path6.join(targetOutDir, entry.name));
   }
   return files;
 }
 function findUnpackedDir(targetOutDir) {
-  if (!existsSync5(targetOutDir)) {
+  if (!existsSync6(targetOutDir)) {
     return void 0;
   }
-  for (const entry of readdirSync2(targetOutDir, { withFileTypes: true })) {
+  for (const entry of readdirSync3(targetOutDir, { withFileTypes: true })) {
     if (entry.isDirectory() && !entry.name.startsWith(".") && !entry.name.startsWith("__")) {
-      return path5.join(targetOutDir, entry.name);
+      return path6.join(targetOutDir, entry.name);
     }
   }
   return void 0;
@@ -2585,8 +3208,8 @@ function platformAndArchForElectron(eb, target) {
 }
 async function buildElectron(config, deps = {}) {
   const workDir = createWorkDir("wdp-electron-");
-  const detachSignals = registerSignalCleanup(() => {
-    rmSync3(workDir, { force: true, recursive: true });
+  const detachSignals = registerSignalCleanup2(() => {
+    rmSync4(workDir, { force: true, recursive: true });
     process.exit(130);
   });
   try {
@@ -2607,7 +3230,7 @@ async function buildElectron(config, deps = {}) {
       );
     }
     const eb = deps.electronBuilder || resolveElectronBuilder().electronBuilder;
-    mkdirSync3(config.outDir, { recursive: true });
+    mkdirSync4(config.outDir, { recursive: true });
     const artifacts = [];
     const hasMacSigningEnv = Boolean(
       process.env.CSC_LINK || process.env.CSC_NAME
@@ -2619,7 +3242,7 @@ async function buildElectron(config, deps = {}) {
         hostPlatform: deps.hostPlatform || process.platform,
         target
       });
-      const targetOutDir = path5.join(workDir, "eb-out", target.id);
+      const targetOutDir = path6.join(workDir, "eb-out", target.id);
       const { arch, platform } = platformAndArchForElectron(eb, target);
       const cachedDist = findCachedElectronDist({
         arch: target.arch,
@@ -2672,18 +3295,18 @@ async function buildElectron(config, deps = {}) {
             `Expected unpacked output directory for ${target.id}, none found.`
           );
         }
-        const destDir = path5.join(
+        const destDir = path6.join(
           config.outDir,
           `${config.name}-${config.version}-${target.id}`
         );
-        rmSync3(destDir, { force: true, recursive: true });
-        cpSync(unpacked, destDir, { recursive: true, verbatimSymlinks: true });
+        rmSync4(destDir, { force: true, recursive: true });
+        cpSync2(unpacked, destDir, { recursive: true, verbatimSymlinks: true });
         artifacts.push(destDir);
       } else {
         const files = collectDeliverableFiles(targetOutDir, produced || []);
         for (const srcFile of files) {
-          const destFile = path5.join(config.outDir, path5.basename(srcFile));
-          cpSync(srcFile, destFile, { force: true, verbatimSymlinks: true });
+          const destFile = path6.join(config.outDir, path6.basename(srcFile));
+          cpSync2(srcFile, destFile, { force: true, verbatimSymlinks: true });
           artifacts.push(destFile);
         }
       }
@@ -2691,7 +3314,7 @@ async function buildElectron(config, deps = {}) {
     return artifacts;
   } finally {
     detachSignals();
-    rmSync3(workDir, { force: true, recursive: true });
+    rmSync4(workDir, { force: true, recursive: true });
   }
 }
 async function devElectron(config, {
@@ -2699,16 +3322,16 @@ async function devElectron(config, {
   ensureBinary = ensureHostElectronBinary,
   environment = process.env,
   platform = process.platform,
-  spawnProcess = spawn,
+  spawnProcess = spawn2,
   spawnSyncFn = spawnSync3
 } = {}) {
   const workDir = createWorkDir("wdp-electron-dev-");
   let activeChild = null;
-  const detachSignals = registerSignalCleanup(() => {
+  const detachSignals = registerSignalCleanup2(() => {
     if (activeChild && activeChild.exitCode === null) {
       activeChild.kill("SIGTERM");
     } else {
-      rmSync3(workDir, { force: true, recursive: true });
+      rmSync4(workDir, { force: true, recursive: true });
       process.exit(130);
     }
   });
@@ -2751,638 +3374,6 @@ async function devElectron(config, {
           resolve();
         } else {
           reject(new Error(`Electron exited with ${signal || code}`));
-        }
-      });
-    });
-  } finally {
-    detachSignals();
-    rmSync3(workDir, { force: true, recursive: true });
-  }
-}
-
-// src/engines/tauri/index.mjs
-import { spawn as spawn2, spawnSync as spawnSync4 } from "node:child_process";
-import {
-  cpSync as cpSync2,
-  existsSync as existsSync6,
-  mkdirSync as mkdirSync4,
-  mkdtempSync as mkdtempSync2,
-  readdirSync as readdirSync3,
-  readFileSync as readFileSync5,
-  rmSync as rmSync4,
-  statSync as statSync3,
-  writeFileSync as writeFileSync3
-} from "node:fs";
-import os4 from "node:os";
-import path6 from "node:path";
-
-// src/engines/tauri/template.mjs
-function sanitizeCrateName(slug) {
-  let cleaned = String(slug || "desktop_app").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
-  if (!cleaned || /^[0-9]/.test(cleaned)) {
-    cleaned = `app_${cleaned || "desktop"}`;
-  }
-  return cleaned;
-}
-function hexToRgbaTuple(hex, fallback = [255, 255, 255, 255]) {
-  if (typeof hex !== "string") {
-    return fallback;
-  }
-  const clean = hex.trim().replace(/^#/, "");
-  if (!/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(clean)) {
-    return fallback;
-  }
-  const r = Number.parseInt(clean.slice(0, 2), 16);
-  const g = Number.parseInt(clean.slice(2, 4), 16);
-  const b = Number.parseInt(clean.slice(4, 6), 16);
-  const a = clean.length === 8 ? Number.parseInt(clean.slice(6, 8), 16) : 255;
-  return [r, g, b, a];
-}
-function colorExpr(rgba) {
-  return `tauri::webview::Color(${rgba[0]}, ${rgba[1]}, ${rgba[2]}, ${rgba[3]})`;
-}
-function createCargoToml({ crateName, description, version }) {
-  return `[package]
-name = ${JSON.stringify(crateName)}
-version = ${JSON.stringify(version)}
-description = ${JSON.stringify(description)}
-edition = "2021"
-
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
-
-[dependencies]
-tauri = { version = "2", features = [] }
-`;
-}
-function createBuildRs() {
-  return `fn main() {
-    tauri_build::build();
-}
-`;
-}
-function createMainRs({
-  backgroundColor,
-  backgroundExplicit = false,
-  darkBackgroundColor = "#0b1220",
-  externalLinks = "browser",
-  fullscreen = false,
-  height = 1080,
-  heightExplicit = false,
-  kiosk = false,
-  lightBackgroundColor = "#ffffff",
-  minHeight = 600,
-  minHeightExplicit = false,
-  minWidth = 800,
-  minWidthExplicit = false,
-  mode = "static",
-  title,
-  url,
-  width = 1920,
-  widthExplicit = false
-}) {
-  const webviewExpr = mode === "url" ? `tauri::WebviewUrl::External(${JSON.stringify(url)}.parse().expect("valid desktop URL"))` : `tauri::WebviewUrl::App("index.html".into())`;
-  const explicitBg = backgroundColor ? hexToRgbaTuple(backgroundColor) : null;
-  const lightBg = hexToRgbaTuple(lightBackgroundColor, [255, 255, 255, 255]);
-  const darkBg = hexToRgbaTuple(darkBackgroundColor, [11, 18, 32, 255]);
-  const initialBgExpr = colorExpr(explicitBg || lightBg);
-  const isFullscreen = Boolean(fullscreen || kiosk);
-  const decorationsCall = kiosk ? `
-                .decorations(false)` : "";
-  const fullscreenCall = isFullscreen ? `
-                .fullscreen(true)` : "";
-  const visibleCall = isFullscreen ? "" : `
-                .visible(false)`;
-  let newWindowBlock = "";
-  if (externalLinks !== "window") {
-    let originCheck;
-    if (mode === "url" && url) {
-      const parsed = new URL(url);
-      const portExpr = parsed.port ? `Some(${Number(parsed.port)})` : "None";
-      const explicitDefaultPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
-      originCheck = `let same_origin = target_url.scheme() == ${JSON.stringify(
-        parsed.protocol.replace(":", "")
-      )} && target_url.host_str() == Some(${JSON.stringify(
-        parsed.hostname
-      )}) && (target_url.port() == ${portExpr} || target_url.port_or_known_default() == Some(${Number(
-        explicitDefaultPort
-      )}));`;
-    } else {
-      originCheck = `let same_origin = (target_url.scheme() == "tauri" && target_url.host_str() == Some("localhost")) || ((target_url.scheme() == "http" || target_url.scheme() == "https") && target_url.host_str() == Some("tauri.localhost"));`;
-    }
-    const crossOriginAction = externalLinks === "browser" ? `if target_url.scheme() == "http" || target_url.scheme() == "https" {
-                    open_external_url(target_url.as_str());
-                }
-                tauri::webview::NewWindowResponse::Deny` : `tauri::webview::NewWindowResponse::Deny`;
-    newWindowBlock = `
-                .on_new_window(move |target_url, _features| {
-                    ${originCheck}
-                    if same_origin || target_url.as_str() == "about:blank" {
-                        return tauri::webview::NewWindowResponse::Allow;
-                    }
-                    ${crossOriginAction}
-                })`;
-  }
-  const openExternalHelper = externalLinks === "browser" ? `fn open_external_url(url: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn();
-    }
-}
-
-` : "";
-  const themeBackgroundBlock = backgroundExplicit && explicitBg ? "" : `
-            let resolved_bg = match window.theme() {
-                Ok(tauri::Theme::Dark) => ${colorExpr(darkBg)},
-                _ => ${colorExpr(lightBg)},
-            };
-            let _ = window.set_background_color(Some(resolved_bg));`;
-  const targetOuterWExpr = widthExplicit ? `${Number(width)}.0 + frame_w` : `${Number(width)}.0_f64.min(wa_w)`;
-  const targetOuterHExpr = heightExplicit ? `${Number(height)}.0 + frame_h` : `${Number(height)}.0_f64.min(wa_h)`;
-  const finalMinWExpr = minWidthExplicit ? `${Number(minWidth)}.0` : `${Number(minWidth)}.0_f64.min(final_inner_w).min((wa_w - frame_w).max(1.0))`;
-  const finalMinHExpr = minHeightExplicit ? `${Number(minHeight)}.0` : `${Number(minHeight)}.0_f64.min(final_inner_h).min((wa_h - frame_h).max(1.0))`;
-  const resizeAndShowBlock = isFullscreen ? "" : `
-            if let Ok(Some(monitor)) = window.primary_monitor() {
-                let scale = monitor.scale_factor();
-                let wa = monitor.work_area();
-                let wa_w = (wa.size.width as f64 / scale).floor().max(1.0);
-                let wa_h = (wa.size.height as f64 / scale).floor().max(1.0);
-                let wa_x = wa.position.x as f64 / scale;
-                let wa_y = wa.position.y as f64 / scale;
-
-                let frame_w = match (window.outer_size(), window.inner_size()) {
-                    (Ok(outer), Ok(inner)) if outer.width >= inner.width => {
-                        (outer.width - inner.width) as f64 / scale
-                    }
-                    _ => 0.0,
-                };
-                let frame_h = match (window.outer_size(), window.inner_size()) {
-                    (Ok(outer), Ok(inner)) if outer.height >= inner.height => {
-                        (outer.height - inner.height) as f64 / scale
-                    }
-                    _ => 0.0,
-                };
-
-                let target_outer_w = ${targetOuterWExpr};
-                let target_outer_h = ${targetOuterHExpr};
-                let final_inner_w = (target_outer_w - frame_w).max(1.0);
-                let final_inner_h = (target_outer_h - frame_h).max(1.0);
-                let final_min_w = ${finalMinWExpr};
-                let final_min_h = ${finalMinHExpr};
-
-                let _ = window.set_min_size(Some(tauri::LogicalSize::new(final_min_w, final_min_h)));
-                let _ = window.set_size(tauri::LogicalSize::new(final_inner_w, final_inner_h));
-                let pos_x = wa_x + ((wa_w - target_outer_w).max(0.0) / 2.0);
-                let pos_y = wa_y + ((wa_h - target_outer_h).max(0.0) / 2.0);
-                let _ = window.set_position(tauri::LogicalPosition::new(pos_x, pos_y));
-            }
-            let _ = window.show();`;
-  return `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-${openExternalHelper}fn main() {
-    tauri::Builder::default()
-        .setup(|app| {
-            let window = tauri::WebviewWindowBuilder::new(app, "main", ${webviewExpr})
-                .title(${JSON.stringify(title)})
-                .inner_size(${Number(width)}.0, ${Number(height)}.0)
-                .min_inner_size(${Number(minWidth)}.0, ${Number(minHeight)}.0)
-                .background_color(${initialBgExpr})${decorationsCall}${fullscreenCall}${visibleCall}${newWindowBlock}
-                .center()
-                .build()?;${themeBackgroundBlock}${resizeAndShowBlock}
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-}
-`;
-}
-function createTauriConfig({
-  appId,
-  bundleTargets,
-  devUrl,
-  frontendDist,
-  icons,
-  name,
-  version
-}) {
-  const config = {
-    $schema: "https://schema.tauri.app/config/2",
-    app: {
-      windows: []
-    },
-    build: {
-      ...devUrl ? { devUrl } : {},
-      ...frontendDist ? { frontendDist } : {}
-    },
-    bundle: {
-      active: bundleTargets !== "none",
-      icon: icons,
-      ...Array.isArray(bundleTargets) ? { targets: bundleTargets } : {}
-    },
-    identifier: appId,
-    productName: name,
-    version
-  };
-  return `${JSON.stringify(config, null, 2)}
-`;
-}
-
-// src/engines/tauri/index.mjs
-function registerSignalCleanup2(onSignal) {
-  const handler = () => onSignal();
-  process.once("SIGINT", handler);
-  process.once("SIGTERM", handler);
-  return () => {
-    process.off("SIGINT", handler);
-    process.off("SIGTERM", handler);
-  };
-}
-async function withDirectoryLock(lockDir, fn) {
-  const maxAttempts = 600;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      mkdirSync4(lockDir);
-      break;
-    } catch (error) {
-      if (error?.code !== "EEXIST") {
-        throw error;
-      }
-      try {
-        const ageMs = Date.now() - statSync3(lockDir).mtimeMs;
-        if (ageMs > 30 * 60 * 1e3) {
-          rmSync4(lockDir, { force: true, recursive: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (attempt === maxAttempts - 1) {
-        throw new Error(`Timed out waiting for Tauri build cache lock: ${lockDir}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    rmSync4(lockDir, { force: true, recursive: true });
-  }
-}
-function resolveTauriCli(cwd, probeCommand = spawnSync4) {
-  const binName = process.platform === "win32" ? "tauri.cmd" : "tauri";
-  let current = path6.resolve(cwd);
-  while (true) {
-    const candidate = path6.join(current, "node_modules", ".bin", binName);
-    if (existsSync6(candidate)) {
-      return { argsPrefix: [], command: candidate };
-    }
-    const parent = path6.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-  const globalTauri = probeCommand("tauri", ["--version"], {
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: "ignore"
-  });
-  if (globalTauri.status === 0) {
-    return { argsPrefix: [], command: "tauri" };
-  }
-  const cargoTauri = probeCommand("cargo", ["tauri", "--version"], {
-    encoding: "utf8",
-    stdio: "ignore"
-  });
-  if (cargoTauri.status === 0) {
-    return { argsPrefix: ["tauri"], command: "cargo" };
-  }
-  return void 0;
-}
-function hasCargoToolchain(probeCommand = spawnSync4) {
-  const res = probeCommand("cargo", ["--version"], { stdio: "ignore" });
-  return res.status === 0;
-}
-function writeTauriIcons(config, workDir) {
-  const iconsDir = path6.join(workDir, "src-tauri", "icons");
-  mkdirSync4(iconsDir, { recursive: true });
-  const png32Path = path6.join(iconsDir, "32x32.png");
-  const png128Path = path6.join(iconsDir, "128x128.png");
-  const png256Path = path6.join(iconsDir, "128x128@2x.png");
-  const icoPath = path6.join(iconsDir, "icon.ico");
-  const icnsPath = path6.join(iconsDir, "icon.icns");
-  const defaultPng = generateDefaultPng(512);
-  writeFileSync3(png32Path, resizePngBuffer(defaultPng, 32));
-  writeFileSync3(png128Path, resizePngBuffer(defaultPng, 128));
-  writeFileSync3(png256Path, resizePngBuffer(defaultPng, 256));
-  writeFileSync3(icoPath, pngToIcoBuffer(defaultPng));
-  writeFileSync3(icnsPath, pngToIcnsBuffer(defaultPng));
-  if (config.iconPath) {
-    const prepared = preparePlatformIcons({
-      iconExplicit: config.iconExplicit,
-      iconPath: config.iconPath,
-      workDir
-    });
-    if (prepared.svgRasterizeFailed) {
-      throw new Error(
-        `Cannot rasterize SVG icon "${config.iconPath}" on this host for Tauri. Install rsvg-convert / ImageMagick / Inkscape, or provide a .png icon.`
-      );
-    }
-    if (prepared.png) {
-      const raw = readFileSync5(prepared.png);
-      writeFileSync3(png32Path, resizePngBuffer(raw, 32));
-      writeFileSync3(png128Path, resizePngBuffer(raw, 128));
-      writeFileSync3(png256Path, resizePngBuffer(raw, 256));
-    }
-    if (prepared.windows) {
-      cpSync2(prepared.windows, icoPath);
-    }
-    if (prepared.macos) {
-      cpSync2(prepared.macos, icnsPath);
-    }
-  }
-  return [
-    "icons/32x32.png",
-    "icons/128x128.png",
-    "icons/128x128@2x.png",
-    "icons/icon.icns",
-    "icons/icon.ico"
-  ];
-}
-function writeTauriWorkspace({ config, devUrl, mode, target, url, workDir }) {
-  const tauriDir = path6.join(workDir, "src-tauri");
-  const srcDir = path6.join(tauriDir, "src");
-  mkdirSync4(srcDir, { recursive: true });
-  let frontendDist;
-  if (mode === "static") {
-    if (!config.staticDir || !existsSync6(path6.join(config.staticDir, "index.html"))) {
-      throw new Error(
-        `Static directory is missing index.html: ${config.staticDir}`
-      );
-    }
-    const frontendDir = path6.join(workDir, "frontend");
-    cpSync2(config.staticDir, frontendDir, {
-      dereference: true,
-      recursive: true
-    });
-    frontendDist = "../frontend";
-  } else {
-    const emptyFrontend = path6.join(workDir, "frontend");
-    mkdirSync4(emptyFrontend, { recursive: true });
-    writeFileSync3(
-      path6.join(emptyFrontend, "index.html"),
-      "<!doctype html><title>App</title>"
-    );
-    frontendDist = "../frontend";
-  }
-  const icons = writeTauriIcons(config, workDir);
-  const crateName = sanitizeCrateName(config.slug);
-  writeFileSync3(
-    path6.join(tauriDir, "Cargo.toml"),
-    createCargoToml({
-      crateName,
-      description: config.description,
-      version: config.version
-    })
-  );
-  writeFileSync3(path6.join(tauriDir, "build.rs"), createBuildRs());
-  writeFileSync3(
-    path6.join(srcDir, "main.rs"),
-    createMainRs({
-      backgroundColor: config.window.backgroundColor,
-      backgroundExplicit: config.window.backgroundExplicit,
-      darkBackgroundColor: config.window.darkBackgroundColor,
-      externalLinks: config.externalLinks,
-      fullscreen: config.fullscreen,
-      height: config.window.height,
-      heightExplicit: config.window.heightExplicit,
-      kiosk: config.kiosk,
-      lightBackgroundColor: config.window.lightBackgroundColor,
-      minHeight: config.window.minHeight,
-      minHeightExplicit: config.window.minHeightExplicit,
-      minWidth: config.window.minWidth,
-      minWidthExplicit: config.window.minWidthExplicit,
-      mode,
-      title: config.title,
-      url,
-      width: config.window.width,
-      widthExplicit: config.window.widthExplicit
-    })
-  );
-  writeFileSync3(
-    path6.join(tauriDir, "tauri.conf.json"),
-    createTauriConfig({
-      appId: config.appId,
-      bundleTargets: target && target.format !== "dir" ? [target.format] : "none",
-      devUrl,
-      frontendDist,
-      icons,
-      name: config.name,
-      version: config.version
-    })
-  );
-  return { crateName, tauriDir };
-}
-function collectBundleOutputs({ bundleDir, crateName, outDir, target, targetReleaseDir }) {
-  const results = [];
-  if (target.format === "dir") {
-    const binName = target.os === "windows" ? `${crateName}.exe` : crateName;
-    const binPath = path6.join(targetReleaseDir, binName);
-    if (!existsSync6(binPath)) {
-      throw new Error(`Expected Tauri binary not found: ${binPath}`);
-    }
-    const dest = path6.join(outDir, `${target.id}-${binName}`);
-    cpSync2(binPath, dest);
-    results.push(dest);
-    return results;
-  }
-  const formatDirMap = {
-    app: "macos",
-    appimage: "appimage",
-    deb: "deb",
-    dmg: "dmg",
-    msi: "msi",
-    nsis: "nsis",
-    rpm: "rpm"
-  };
-  const sub = formatDirMap[target.format];
-  const candidateDir = path6.join(bundleDir, sub);
-  if (!existsSync6(candidateDir)) {
-    throw new Error(`Expected Tauri bundle directory missing: ${candidateDir}`);
-  }
-  for (const entry of readdirSync3(candidateDir, { withFileTypes: true })) {
-    if (entry.name.startsWith("bundle_") || entry.name.startsWith(".")) {
-      continue;
-    }
-    const src = path6.join(candidateDir, entry.name);
-    const dest = path6.join(outDir, entry.name);
-    rmSync4(dest, { force: true, recursive: true });
-    cpSync2(src, dest, { recursive: true });
-    results.push(dest);
-  }
-  return results;
-}
-async function buildTauri(config, deps = {}) {
-  const probe = deps.spawnSync || spawnSync4;
-  if (!hasCargoToolchain(probe)) {
-    throw new Error(
-      "Tauri engine requires Rust & Cargo. Install rustup (https://rustup.rs) and retry."
-    );
-  }
-  const cli = deps.tauriCli || resolveTauriCli(config.cwd, probe);
-  if (!cli) {
-    throw new Error(
-      'Tauri CLI not found. Install "@tauri-apps/cli" in devDependencies or run "cargo install tauri-cli".'
-    );
-  }
-  const workDir = mkdtempSync2(path6.join(os4.tmpdir(), "wdp-tauri-"));
-  const targetCacheDir = getTauriTargetDir();
-  const lockDir = path6.join(targetCacheDir, ".wdp-build.lock");
-  let ownsLock = false;
-  const detachSignals = registerSignalCleanup2(() => {
-    if (ownsLock) {
-      rmSync4(lockDir, { force: true, recursive: true });
-    }
-    rmSync4(workDir, { force: true, recursive: true });
-    process.exit(130);
-  });
-  try {
-    mkdirSync4(config.outDir, { recursive: true });
-    mkdirSync4(targetCacheDir, { recursive: true });
-    const artifacts = [];
-    await withDirectoryLock(lockDir, async () => {
-      ownsLock = true;
-      try {
-        for (const target of config.targets) {
-          assertTargetBuildSupport({
-            engine: "tauri",
-            format: target.format,
-            hostPlatform: deps.hostPlatform || process.platform,
-            target
-          });
-          const { crateName, tauriDir } = writeTauriWorkspace({
-            config,
-            mode: config.sourceMode,
-            target,
-            url: config.url,
-            workDir
-          });
-          const triple = tauriTripleForTarget(target);
-          const targetReleaseDir = path6.join(targetCacheDir, triple, "release");
-          const bundleDir = path6.join(targetReleaseDir, "bundle");
-          if (target.format !== "dir") {
-            rmSync4(bundleDir, { force: true, recursive: true });
-          }
-          const args = [
-            ...cli.argsPrefix,
-            "build",
-            "--ci",
-            "--target",
-            triple,
-            ...target.format === "dir" ? ["--no-bundle"] : ["--bundles", target.format]
-          ];
-          try {
-            const run = deps.runSync || spawnSync4;
-            const res = run(cli.command, args, {
-              cwd: tauriDir,
-              env: {
-                ...process.env,
-                CARGO_TARGET_DIR: targetCacheDir
-              },
-              shell: process.platform === "win32",
-              stdio: "inherit"
-            });
-            if (res.error) {
-              throw res.error;
-            }
-            if (res.status !== 0) {
-              throw new Error(`Tauri build failed with exit code ${res.status}`);
-            }
-            artifacts.push(
-              ...collectBundleOutputs({
-                bundleDir,
-                crateName,
-                outDir: config.outDir,
-                target,
-                targetReleaseDir
-              })
-            );
-          } finally {
-            if (target.format !== "dir") {
-              rmSync4(bundleDir, { force: true, recursive: true });
-            }
-          }
-        }
-      } finally {
-        ownsLock = false;
-      }
-    });
-    return artifacts;
-  } finally {
-    detachSignals();
-    rmSync4(workDir, { force: true, recursive: true });
-  }
-}
-async function devTauri(config, { devUrl, spawnProcess = spawn2, spawnSyncFn = spawnSync4 } = {}) {
-  if (!hasCargoToolchain(spawnSyncFn)) {
-    throw new Error(
-      "Tauri engine requires Rust & Cargo. Install rustup (https://rustup.rs) and retry."
-    );
-  }
-  const cli = resolveTauriCli(config.cwd, spawnSyncFn);
-  if (!cli) {
-    throw new Error(
-      'Tauri CLI not found. Install "@tauri-apps/cli" in devDependencies or run "cargo install tauri-cli".'
-    );
-  }
-  const workDir = mkdtempSync2(path6.join(os4.tmpdir(), "wdp-tauri-dev-"));
-  let activeChild = null;
-  const detachSignals = registerSignalCleanup2(() => {
-    if (activeChild && activeChild.exitCode === null) {
-      activeChild.kill("SIGTERM");
-    } else {
-      rmSync4(workDir, { force: true, recursive: true });
-      process.exit(130);
-    }
-  });
-  try {
-    const mode = devUrl ? "url" : config.sourceMode;
-    const { tauriDir } = writeTauriWorkspace({
-      config,
-      devUrl,
-      mode,
-      url: devUrl || config.url,
-      workDir
-    });
-    const targetCacheDir = getTauriTargetDir();
-    mkdirSync4(targetCacheDir, { recursive: true });
-    await new Promise((resolve, reject) => {
-      const child = spawnProcess(cli.command, [...cli.argsPrefix, "dev"], {
-        cwd: tauriDir,
-        env: {
-          ...process.env,
-          CARGO_TARGET_DIR: targetCacheDir
-        },
-        shell: process.platform === "win32",
-        stdio: "inherit"
-      });
-      activeChild = child;
-      child.once("error", reject);
-      child.once("exit", (code, signal) => {
-        if (code === 0 || signal === "SIGINT" || signal === "SIGTERM") {
-          resolve();
-        } else {
-          reject(new Error(`Tauri dev exited with ${signal || code}`));
         }
       });
     });
@@ -3437,7 +3428,7 @@ function resolveScriptCommand(cwd, environment = process.env, platform = process
 // src/packager.mjs
 var ANSI_PATTERN = /\u001b\[[0-9;]*[a-zA-Z]/g;
 var LOCAL_URL_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d+)(?:\/[^\s]*)?/i;
-function executeCommand(command, args, cwd, environment = process.env, platform = process.platform, spawnCommand = spawnSync5) {
+function executeCommand(command, args, cwd, environment = process.env, platform = process.platform, spawnCommand = spawnSync4) {
   const result = spawnCommand(command, args, {
     cwd,
     env: environment,
@@ -3496,7 +3487,7 @@ async function startDevServer({
     }
     if (platform === "win32" && typeof child.pid === "number") {
       try {
-        spawnSync5("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        spawnSync4("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
           stdio: "ignore"
         });
         return;

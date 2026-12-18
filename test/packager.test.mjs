@@ -41,7 +41,7 @@ test("runPackager runs build script and refreshes staticDir and HTML metadata af
   const calls = [];
   const result = await runPackager({
     arch: "arm64",
-    argv: ["build", "--target", "linux-arm64"],
+    argv: ["build", "--engine", "electron", "--target", "linux-arm64"],
     cwd,
     deps: {
       async buildElectron(config) {
@@ -84,7 +84,7 @@ test("runPackager runs build script and refreshes staticDir and HTML metadata af
   calls.length = 0;
   await runPackager({
     arch: "arm64",
-    argv: ["build", "--no-build", "--target", "linux-arm64"],
+    argv: ["build", "--engine", "electron", "--no-build", "--target", "linux-arm64"],
     cwd,
     deps: {
       async buildElectron(config) {
@@ -119,7 +119,7 @@ test("runPackager dev starts dev server even when desktop.source is configured",
   let openedUrl;
   const res = await runPackager({
     arch: "arm64",
-    argv: ["dev"],
+    argv: ["dev", "--engine", "electron"],
     cwd,
     deps: {
       async startDevServer() {

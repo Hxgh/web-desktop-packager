@@ -6,7 +6,7 @@ const binaryExtensions = new Set([".png", ".ico", ".icns"]);
 const localFiles =
   /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx|sqlite3?|db|log)|.*(?:token|credentials|secret).*)$/i;
 const localDirectories =
-  /(?:^|\/)(?:\.git|node_modules|dist|desktop-release|coverage)(?:\/|$)/i;
+  /(?:^|\/)(?:\.git|node_modules|desktop-release|coverage)(?:\/|$)/i;
 const email =
   /[\w.+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63})(?![\w.-])/gi;
 

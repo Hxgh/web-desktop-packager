@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -72,6 +74,14 @@ test(
       else process.env.WEB_DESKTOP_CACHE_DIR = prevCache;
     });
 
+    let ready = false;
+    const probe = createServer((req, res) => {
+      ready ||= req.url === "/ready";
+      res.end();
+    });
+    probe.listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    t.after(() => probe.close());
     mkdirSync(path.join(projectDir, "dist", "assets"), { recursive: true });
     writeFileSync(
       path.join(projectDir, "package.json"),
@@ -92,13 +102,13 @@ test(
     );
     writeFileSync(
       path.join(projectDir, "dist", "assets", "app.js"),
-      `document.getElementById("app").textContent = "ready";`,
+      `document.getElementById("app").textContent = "ready"; new Image().src = "http://127.0.0.1:${probe.address().port}/ready";`,
     );
     writeFileSync(path.join(projectDir, "icon.png"), generateDefaultPng(512));
 
     const result = await runPackager({
       arch: process.arch,
-      argv: ["build", "--format", "dir"],
+      argv: ["build", "--engine", "electron", "--format", "dir"],
       cwd: projectDir,
       platform: process.platform,
     });
@@ -113,6 +123,8 @@ test(
       ["desktop-release", "dist", "icon.png", "package.json"],
     );
 
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
     if (process.platform === "darwin") {
       const appExec = path.join(
         unpackedDir,
@@ -122,23 +134,21 @@ test(
         "SandboxE2E",
       );
       assert.ok(existsSync(appExec), `Missing macOS app binary at ${appExec}`);
-      const launch = spawnSync(appExec, [], {
-        encoding: "utf8",
-        env: { ...process.env, DESKTOP_QUIT_AFTER_MS: "1500" },
+      const launch = spawn(appExec, [], {
+        stdio: "inherit",
+        env: { ...env, DESKTOP_QUIT_AFTER_MS: "4000" },
         timeout: 20000,
       });
-      assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-      const launchOutput = `${launch.stdout}\n${launch.stderr}`;
-      if (launchOutput.trim()) {
-        assert.match(launchOutput, /DESKTOP_LOAD_FINISHED/);
-      }
+      const [status] = await once(launch, "exit");
+      assert.equal(status, 0);
+      assert.ok(ready, "packaged page did not execute app.js");
     } else if (process.platform === "linux" && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) {
       const linuxExec = path.join(unpackedDir, "sandbox-e2e-app");
       assert.ok(existsSync(linuxExec));
       const launch = spawnSync(linuxExec, ["--no-sandbox"], {
         encoding: "utf8",
         env: {
-          ...process.env,
+          ...env,
           DESKTOP_GPU: "swiftshader",
           DESKTOP_NO_SANDBOX: "1",
           DESKTOP_QUIT_AFTER_MS: "1500",
@@ -170,7 +180,7 @@ test(
       arch: process.arch,
       argv: [
         "build",
-        "https://example.com/",
+        "--engine", "electron", "https://example.com/",
         "--name",
         "UrlE2E",
         "--target",
@@ -236,7 +246,7 @@ srv.listen(0, "127.0.0.1", () => {
 
     const result = await runPackager({
       arch: process.arch,
-      argv: ["dev", ...(process.platform === "linux" ? ["--no-sandbox", "--gpu", "swiftshader"] : [])],
+      argv: ["dev", "--engine", "electron", ...(process.platform === "linux" ? ["--no-sandbox", "--gpu", "swiftshader"] : [])],
       cwd: projectDir,
       environment: {
         ...process.env,

@@ -45,6 +45,7 @@ test("formatProductName, defaultAppId, and appIdFromUrl derive clean identifiers
 test("zero-config positional URL defaults to 1080P adaptive window and derived appId", (t) => {
   const cwd = createProject(t);
   const cfg = resolveDesktopConfig({
+    tauriReady: () => false,
     argv: ["https://app.example.com"],
     cwd,
     hostArch: "arm64",
@@ -88,7 +89,7 @@ test("auto-detects static directories, HTML title, theme-color, and high-res ico
   write(path.join(cwd, "public", "icon.png"), generateDefaultPng(512));
 
   const cfg = resolveDesktopConfig({
-    argv: [],
+    argv: ["--engine", "electron"],
     cwd,
     hostArch: "x64",
     hostPlatform: "linux",
@@ -303,5 +304,15 @@ test("rejects Electron-only CLI flags on --engine tauri while tolerating shared 
       () => resolveDesktopConfig({ argv: args, cwd }),
       /only supported with the electron engine/,
     );
+  }
+});
+
+test("dev and build prefer available Tauri unless explicitly overridden", (t) => {
+  const cwd = createProject(t);
+  for (const command of ["dev", "build"]) {
+    const argv = [command, "https://example.com"];
+    const tauriReady = () => true;
+    assert.equal(resolveDesktopConfig({ cwd, argv, tauriReady }).engine, "tauri");
+    assert.equal(resolveDesktopConfig({ cwd, argv: [...argv, "--engine", "electron"], tauriReady }).engine, "electron");
   }
 });

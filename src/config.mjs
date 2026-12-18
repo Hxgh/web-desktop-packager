@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { hasCargoToolchain, resolveTauriCli } from "./engines/tauri/index.mjs";
 import path from "node:path";
 
 import { discoverProjectMetadata, normalizeHexColor } from "./html-meta.mjs";
@@ -27,23 +27,6 @@ const VALID_ENGINES = new Set(["electron", "tauri"]);
 const VALID_GPU_MODES = new Set(["auto", "hardware", "swiftshader", "disable"]);
 const VALID_EXTERNAL_LINKS = new Set(["browser", "window", "ignore"]);
 const VALID_MODES = new Set(["auto", "url", "static"]);
-
-function commandAvailable(command, args = []) {
-  const result = spawnSync(command, args, {
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  return result.status === 0;
-}
-
-export function isTauriAvailable(platform = process.platform) {
-  const tauriCommand = platform === "win32" ? "tauri.cmd" : "tauri";
-  return (
-    commandAvailable("cargo", ["--version"]) &&
-    (commandAvailable(tauriCommand, ["--version"]) ||
-      commandAvailable("cargo", ["tauri", "--version"]))
-  );
-}
 
 const VALUE_OPTIONS = new Map([
   ["--engine", "engine"],
@@ -460,6 +443,7 @@ export function applyHtmlMetadata(config, { staticDir } = {}) {
 export function resolveDesktopConfig({
   argv = [],
   cwd,
+  tauriReady = () => hasCargoToolchain() && resolveTauriCli(cwd),
   hostArch = process.arch,
   hostPlatform = process.platform,
 }) {
@@ -496,7 +480,7 @@ export function resolveDesktopConfig({
 
   const requestedEngine = flags.engine ?? desktopCfg.engine;
   const engine = String(
-    requestedEngine ?? (isTauriAvailable(hostPlatform) ? "tauri" : "electron"),
+    requestedEngine ?? (tauriReady() ? "tauri" : "electron"),
   ).toLowerCase();
   if (!VALID_ENGINES.has(engine)) {
     throw new Error(`Invalid engine "${engine}". Expected "electron" or "tauri".`);
