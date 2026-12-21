@@ -29,14 +29,6 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      - name: Verify npm publishing credentials
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "Missing NPM_TOKEN repository/environment secret. Configure it before publishing." >&2
-            exit 1
-          fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:privacy
       - run: pnpm test
@@ -58,8 +50,7 @@ jobs:
           VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
           PUBLISHED_VERSION=$(npm view "$NAME@$VERSION" version 2>/dev/null || true)
           if [ "$PUBLISHED_VERSION" != "$VERSION" ]; then
-            pnpm build
-            npm publish --access public
+            pnpm release:publish
           fi
           for attempt in $(seq 1 12); do
             PUBLISHED_VERSION=$(npm view "$NAME@$VERSION" version 2>/dev/null || true)
